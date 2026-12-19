@@ -40,11 +40,8 @@ SECRET_KEY_NAMES = {
 
 # Environment variable -> config paths it fills.
 ENV_SECRET_PATHS: Dict[str, List[Tuple[str, ...]]] = {
-    "SILICONFLOW_API_KEY": [
-        ("LLM", "SiliconFlowLLM", "api_key"),
-        ("ASR", "OpenaiASR", "api_key"),
-        ("TTS", "CosyVoiceSiliconflow", "access_token"),
-    ],
+    "GEMINI_API_KEY": [("LLM", "GeminiLLM", "api_key")],
+    "GROQ_API_KEY": [("ASR", "GroqASR", "api_key")],
 }
 
 

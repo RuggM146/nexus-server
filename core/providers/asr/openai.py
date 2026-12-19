@@ -15,7 +15,8 @@ class ASRProvider(ASRProviderBase):
         self.interface_type = InterfaceType.NON_STREAM
         self.api_key = config.get("api_key")
         self.api_url = config.get("base_url")
-        self.model = config.get("model_name")        
+        self.model = config.get("model_name")
+        self.language = config.get("language")
         self.output_dir = config.get("output_dir")
         self.delete_audio_file = delete_audio_file
 
@@ -40,6 +41,8 @@ class ASRProvider(ASRProviderBase):
             data = {
                 "model": self.model
             }
+            if self.language:  # es. "it": evita che Whisper scambi frasi brevi per un'altra lingua
+                data["language"] = self.language
 
 
             with open(file_path, "rb") as audio_file:  # 使用with语句确保文件关闭

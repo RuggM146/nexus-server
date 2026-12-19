@@ -82,7 +82,9 @@ def make_server(module, llm, config=None):
     server = module.UnifiedServer.__new__(module.UnifiedServer)
     server.config = config or {
         "server": {"auth_key": "jwt-secret"},
-        "LLM": {"SiliconFlowLLM": {"api_key": "sk-abcdefghijklmnop1234", "model_name": "Qwen"}},
+        "selected_module": {"LLM": "GeminiLLM", "TTS": "EdgeTTS"},
+        "LLM": {"GeminiLLM": {"api_key": "sk-abcdefghijklmnop1234", "model_name": "gemini"}},
+        "TTS": {"EdgeTTS": {"voice": "it-IT-IsabellaNeural"}},
     }
     server.logger = _Logger()
     server.config_lock = asyncio.Lock()
@@ -222,8 +224,8 @@ def test_get_config_masks_secrets(unified):
             await client.close()
         assert "sk-abcdefghijklmnop1234" not in body
         assert "jwt-secret" not in body
-        assert data["LLM"]["SiliconFlowLLM"]["api_key"] == "••••1234"
-        assert data["LLM"]["SiliconFlowLLM"]["model_name"] == "Qwen"
+        assert data["LLM"]["GeminiLLM"]["api_key"] == "••••1234"
+        assert data["LLM"]["GeminiLLM"]["model_name"] == "gemini"
 
     asyncio.run(run())
 
@@ -246,7 +248,7 @@ def test_post_config_ignores_masked_key(unified, tmp_path, monkeypatch):
             await client.close()
 
     asyncio.run(run())
-    llm_cfg = server.config["LLM"]["SiliconFlowLLM"]
+    llm_cfg = server.config["LLM"]["GeminiLLM"]
     assert llm_cfg["api_key"] == "sk-abcdefghijklmnop1234"
     assert llm_cfg["temperature"] == 0.3
 
@@ -254,17 +256,18 @@ def test_post_config_ignores_masked_key(unified, tmp_path, monkeypatch):
 def test_env_secrets_fill_config_and_are_not_saved(monkeypatch):
     from core.web_security import apply_env_secrets, strip_env_secrets
 
-    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-from-env")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-from-env")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-from-env")
     config = {
-        "LLM": {"SiliconFlowLLM": {"api_key": ""}},
-        "ASR": {"OpenaiASR": {"api_key": ""}},
-        "TTS": {"CosyVoiceSiliconflow": {"access_token": ""}},
+        "LLM": {"GeminiLLM": {"api_key": ""}},
+        "ASR": {"GroqASR": {"api_key": ""}},
+        "TTS": {"EdgeTTS": {"voice": "it-IT-IsabellaNeural"}},
     }
     apply_env_secrets(config)
-    assert config["LLM"]["SiliconFlowLLM"]["api_key"] == "sk-from-env"
-    assert config["ASR"]["OpenaiASR"]["api_key"] == "sk-from-env"
-    assert config["TTS"]["CosyVoiceSiliconflow"]["access_token"] == "sk-from-env"
+    assert config["LLM"]["GeminiLLM"]["api_key"] == "gemini-from-env"
+    assert config["ASR"]["GroqASR"]["api_key"] == "groq-from-env"
 
     saved = strip_env_secrets(config)
-    assert saved["LLM"]["SiliconFlowLLM"]["api_key"] == ""
-    assert config["LLM"]["SiliconFlowLLM"]["api_key"] == "sk-from-env"  # original untouched
+    assert saved["LLM"]["GeminiLLM"]["api_key"] == ""
+    assert saved["ASR"]["GroqASR"]["api_key"] == ""
+    assert config["LLM"]["GeminiLLM"]["api_key"] == "gemini-from-env"  # original untouched

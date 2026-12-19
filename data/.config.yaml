@@ -6,35 +6,45 @@ server:
 
 selected_module:
   VAD: SileroVAD
-  ASR: OpenaiASR
-  LLM: SiliconFlowLLM
+  ASR: GroqASR
+  LLM: GeminiLLM
   VLLM: ChatGLMVLLM
-  TTS: CosyVoiceSiliconflow
+  TTS: EdgeTTS
   Memory: nomem
   Intent: function_call
 
 ASR:
-  OpenaiASR:
+  GroqASR:
     type: openai
-    api_key: ""  # da variabile d'ambiente SILICONFLOW_API_KEY
-    base_url: https://api.siliconflow.cn/v1/audio/transcriptions
-    model_name: FunAudioLLM/SenseVoiceSmall
+    api_key: ""  # da variabile d'ambiente GROQ_API_KEY
+    base_url: https://api.groq.com/openai/v1/audio/transcriptions
+    model_name: whisper-large-v3-turbo
+    language: it
     output_dir: tmp/
 
 LLM:
-  SiliconFlowLLM:
-    type: openai
-    base_url: https://api.siliconflow.cn/v1
-    model_name: Qwen/Qwen2.5-7B-Instruct
-    api_key: ""  # da variabile d'ambiente SILICONFLOW_API_KEY
+  GeminiLLM:
+    type: openai  # endpoint di Gemini compatibile con OpenAI
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    model_name: gemini-flash-lite-latest
+    api_key: ""  # da variabile d'ambiente GEMINI_API_KEY
     temperature: 0.7
-    max_tokens: 500
+    max_tokens: 300
 
 TTS:
-  CosyVoiceSiliconflow:
-    type: siliconflow
-    model: FunAudioLLM/CosyVoice2-0.5B
-    voice: FunAudioLLM/CosyVoice2-0.5B:alex
+  EdgeTTS:
+    type: edge  # Microsoft Edge TTS: gratuito, nessuna chiave
+    voice: it-IT-IsabellaNeural
+    language: Italiano  # usato anche per obbligare l'LLM a rispondere in italiano
     output_dir: tmp/
-    access_token: ""  # da variabile d'ambiente SILICONFLOW_API_KEY
-    response_format: wav
+
+prompt: |
+  Sei Nexus, un assistente vocale da tavolo. Rispondi in italiano, in modo diretto e breve:
+  una o due frasi, senza elenchi, senza emoji e senza markdown, perché la risposta viene letta ad alta voce.
+
+system_error_response: "Scusa, ho un problema in questo momento. Riprova tra poco."
+
+end_prompt:
+  enable: true
+  prompt: |
+    Saluta l'utente in una frase breve e calda, in italiano, per chiudere la conversazione.

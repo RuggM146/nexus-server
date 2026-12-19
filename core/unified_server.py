@@ -167,24 +167,24 @@ class UnifiedServer:
         try:
             data = await request.json()
             async with self.config_lock:
-                # Update LLM settings
-                if "model_name" in data and "SiliconFlowLLM" in self.config.get("LLM", {}):
-                    self.config["LLM"]["SiliconFlowLLM"]["model_name"] = data["model_name"]
-                if "temperature" in data and "SiliconFlowLLM" in self.config.get("LLM", {}):
-                    self.config["LLM"]["SiliconFlowLLM"]["temperature"] = float(data["temperature"])
-                if "max_tokens" in data and "SiliconFlowLLM" in self.config.get("LLM", {}):
-                    self.config["LLM"]["SiliconFlowLLM"]["max_tokens"] = int(data["max_tokens"])
-                if data.get("api_key") and not is_masked(data["api_key"]):
-                    if "SiliconFlowLLM" in self.config.get("LLM", {}):
-                        self.config["LLM"]["SiliconFlowLLM"]["api_key"] = data["api_key"]
-                    if "CosyVoiceSiliconflow" in self.config.get("TTS", {}):
-                        self.config["TTS"]["CosyVoiceSiliconflow"]["access_token"] = data["api_key"]
-                    if "OpenaiASR" in self.config.get("ASR", {}):
-                        self.config["ASR"]["OpenaiASR"]["api_key"] = data["api_key"]
+                selected = self.config.get("selected_module", {})
+                llm = self.config.get("LLM", {}).get(selected.get("LLM"))
+                tts = self.config.get("TTS", {}).get(selected.get("TTS"))
 
-                # Update TTS voice
-                if "voice" in data and "CosyVoiceSiliconflow" in self.config.get("TTS", {}):
-                    self.config["TTS"]["CosyVoiceSiliconflow"]["voice"] = data["voice"]
+                # Update the selected LLM
+                if llm is not None:
+                    if "model_name" in data:
+                        llm["model_name"] = data["model_name"]
+                    if "temperature" in data:
+                        llm["temperature"] = float(data["temperature"])
+                    if "max_tokens" in data:
+                        llm["max_tokens"] = int(data["max_tokens"])
+                    if data.get("api_key") and not is_masked(data["api_key"]):
+                        llm["api_key"] = data["api_key"]
+
+                # Update the selected TTS voice
+                if "voice" in data and tts is not None:
+                    tts["voice"] = data["voice"]
 
                 # Save to data/.config.yaml
                 config_path = os.path.join(os.getcwd(), "data", ".config.yaml")

@@ -506,7 +506,7 @@
             <div class="brand-logo">🤖</div>
             <div>
                 <span class="brand-title">XiaoZhi Control Center</span>
-                <span class="brand-badge">SiliconFlow &bull; Qwen 2.5</span>
+                <span class="brand-badge">Gemini &bull; Groq &bull; Edge TTS</span>
             </div>
         </div>
 
@@ -606,7 +606,7 @@
                 <div class="card">
                     <div class="card-header">
                         <div>
-                            <div class="card-title">🧠 Intelligenza Artificiale (SiliconFlow)</div>
+                            <div class="card-title">🧠 Intelligenza Artificiale (Gemini)</div>
                             <div class="card-subtitle">Modello di linguaggio naturale con latenza minima e alta precisione.</div>
                         </div>
                     </div>
@@ -614,10 +614,8 @@
                     <div class="form-group">
                         <label>Modello LLM</label>
                         <select id="llmModelSelect">
-                            <option value="Qwen/Qwen2.5-7B-Instruct" selected>Qwen 2.5 7B Instruct (Velocissimo ~200ms - Consigliato)</option>
-                            <option value="Qwen/Qwen2.5-14B-Instruct">Qwen 2.5 14B Instruct (Maggiore ragionamento)</option>
-                            <option value="Qwen/Qwen2.5-32B-Instruct">Qwen 2.5 32B Instruct (Alta complessità)</option>
-                            <option value="deepseek-ai/DeepSeek-V3">DeepSeek V3 (Ragionamento profondo)</option>
+                            <option value="gemini-flash-lite-latest" selected>Gemini Flash-Lite (più veloce - consigliato)</option>
+                            <option value="gemini-flash-latest">Gemini Flash (più capace, più lento)</option>
                         </select>
                     </div>
 
@@ -633,12 +631,12 @@
 
                     <div class="form-group">
                         <label>Max Token Risposta</label>
-                        <input type="text" id="maxTokensInput" value="500">
+                        <input type="text" id="maxTokensInput" value="300">
                     </div>
 
                     <div class="form-group">
-                        <label>Chiave API SiliconFlow</label>
-                        <input type="password" id="sfApiKeyInput" placeholder="sk-...">
+                        <label>Chiave API Gemini (meglio impostarla su Render come GEMINI_API_KEY)</label>
+                        <input type="password" id="sfApiKeyInput" placeholder="AIza...">
                     </div>
 
                     <button class="btn btn-primary" onclick="saveAIConfig()">💾 Salva Configurazione AI</button>
@@ -648,29 +646,27 @@
                     <div class="card-header">
                         <div>
                             <div class="card-title">🎙️ Voce &amp; Riconoscimento Vocale</div>
-                            <div class="card-subtitle">FunAudioLLM CosyVoice 2 per la sintesi e SenseVoice per la trascrizione.</div>
+                            <div class="card-subtitle">Edge TTS per la voce italiana e Groq Whisper per la trascrizione.</div>
                         </div>
                     </div>
 
                     <div class="form-group">
-                        <label>Voce CosyVoice (Timbro Vocale)</label>
+                        <label>Voce italiana (Edge TTS)</label>
                         <select id="ttsVoiceSelect">
-                            <option value="FunAudioLLM/CosyVoice2-0.5B:alex" selected>Alex (Maschile naturale, dinamico)</option>
-                            <option value="FunAudioLLM/CosyVoice2-0.5B:anna">Anna (Femminile chiaro, amichevole)</option>
-                            <option value="FunAudioLLM/CosyVoice2-0.5B:bella">Bella (Femminile caldo ed espressivo)</option>
-                            <option value="FunAudioLLM/CosyVoice2-0.5B:benjamin">Benjamin (Maschile profondo e saggio)</option>
+                            <option value="it-IT-IsabellaNeural" selected>Isabella (femminile)</option>
+                            <option value="it-IT-DiegoNeural">Diego (maschile)</option>
                         </select>
                     </div>
 
                     <div class="form-group">
                         <label>Modello Riconoscimento Vocale (ASR)</label>
-                        <input type="text" value="FunAudioLLM/SenseVoiceSmall (Cloud SiliconFlow)" disabled style="opacity: 0.7;">
+                        <input type="text" value="whisper-large-v3-turbo (Groq), lingua: italiano" disabled style="opacity: 0.7;">
                     </div>
 
                     <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); padding: 1rem; border-radius: 12px; margin-top: 1rem;">
                         <div style="color: var(--success); font-weight: 700; font-size: 0.9rem; margin-bottom: 0.25rem;">⚡ Zero Latenza Cloud</div>
                         <div style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4;">
-                            SenseVoice Small trascrive l'audio Opus a 16 kHz in meno di 100 ms senza appesantire la RAM del server.
+                            Groq Whisper trascrive l'audio nel cloud, senza appesantire la RAM del server.
                         </div>
                     </div>
                 </div>
@@ -766,7 +762,7 @@
                     </div>
 
                     <div class="chat-input-bar">
-                        <input type="text" id="chatInput" placeholder="Digita un messaggio di test per parlare con Qwen 2.5..." onkeydown="if(event.key === 'Enter') sendWebChat()">
+                        <input type="text" id="chatInput" placeholder="Digita un messaggio di test per parlare con l'assistente..." onkeydown="if(event.key === 'Enter') sendWebChat()">
                         <button class="btn btn-primary" onclick="sendWebChat()">Invia</button>
                     </div>
                 </div>
@@ -904,8 +900,10 @@ Maximum 2 sentences per response. Answer the core query immediately.`
                 const res = await apiFetch('/api/config');
                 if (res.ok) {
                     const cfg = await res.json();
-                    if (cfg.LLM && cfg.LLM.SiliconFlowLLM) {
-                        const llm = cfg.LLM.SiliconFlowLLM;
+                    const sel = cfg.selected_module || {};
+                    const llm = cfg.LLM && cfg.LLM[sel.LLM];
+                    const tts = cfg.TTS && cfg.TTS[sel.TTS];
+                    if (llm) {
                         if (llm.model_name) document.getElementById('llmModelSelect').value = llm.model_name;
                         if (llm.temperature !== undefined) {
                             document.getElementById('tempSlider').value = llm.temperature;
@@ -915,8 +913,8 @@ Maximum 2 sentences per response. Answer the core query immediately.`
                         // The server sends the key masked (••••xxxx): show it as a hint, not as a value
                         if (llm.api_key) document.getElementById('sfApiKeyInput').placeholder = 'Chiave impostata ' + llm.api_key + ' (lascia vuoto per non cambiarla)';
                     }
-                    if (cfg.TTS && cfg.TTS.CosyVoiceSiliconflow && cfg.TTS.CosyVoiceSiliconflow.voice) {
-                        document.getElementById('ttsVoiceSelect').value = cfg.TTS.CosyVoiceSiliconflow.voice;
+                    if (tts && tts.voice) {
+                        document.getElementById('ttsVoiceSelect').value = tts.voice;
                     }
                 }
             } catch (e) {
@@ -939,7 +937,7 @@ Maximum 2 sentences per response. Answer the core query immediately.`
                     body: JSON.stringify(payload)
                 });
                 if (res.ok) {
-                    showToast("Configurazione SiliconFlow & Voce aggiornata!");
+                    showToast("Configurazione AI & Voce aggiornata!");
                 } else {
                     showToast("Errore nel salvataggio AI", true);
                 }
