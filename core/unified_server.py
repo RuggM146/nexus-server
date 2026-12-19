@@ -2,7 +2,6 @@ import os
 import json
 import asyncio
 import inspect
-import aiohttp
 from aiohttp import web
 from typing import Dict, Any, List
 
@@ -26,9 +25,6 @@ TAG = __name__
 WEB_CHAT_TIMEOUT_S = 45
 # Previous web-chat turns sent to the LLM as context.
 WEB_CHAT_CONTEXT_MESSAGES = 6
-# Render Free spins a service down after 15 minutes without inbound traffic.
-KEEP_AWAKE_INTERVAL_S = 10 * 60
-KEEP_AWAKE_TASK = web.AppKey("keep_awake", asyncio.Task)
 
 
 def _drain_llm_chunks(chunks) -> str:
@@ -362,36 +358,9 @@ class UnifiedServer:
 
         return ws
 
-    async def _start_keep_awake(self, app: web.Application):
-        """On Render, request our own public URL so the Free plan never spins us down
-        (a spun-down service takes about a minute to answer the device again)."""
-        url = os.environ.get("RENDER_EXTERNAL_URL")
-        if not url:
-            return
-
-        async def ping_forever():
-            timeout = aiohttp.ClientTimeout(total=30)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                while True:
-                    await asyncio.sleep(KEEP_AWAKE_INTERVAL_S)
-                    try:
-                        async with session.get(url.rstrip("/") + "/xiaozhi/ota/") as res:
-                            await res.read()
-                    except Exception as e:
-                        self.logger.bind(tag=TAG).warning(f"Keep-awake ping failed: {e}")
-
-        app[KEEP_AWAKE_TASK] = asyncio.create_task(ping_forever())
-
-    async def _stop_keep_awake(self, app: web.Application):
-        task = app.get(KEEP_AWAKE_TASK)
-        if task:
-            task.cancel()
-
     def create_app(self) -> web.Application:
         # /api/* (config, prompt, MCP, chat) requires WEB_ADMIN_TOKEN
         app = web.Application(middlewares=[admin_api_middleware])
-        app.on_startup.append(self._start_keep_awake)
-        app.on_cleanup.append(self._stop_keep_awake)
 
         # Web Manager & REST APIs
         app.router.add_get("/", self.handle_index)

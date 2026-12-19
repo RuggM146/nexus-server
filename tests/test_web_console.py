@@ -339,34 +339,3 @@ def test_save_settings_commits_to_github(tmp_path, monkeypatch):
     assert len(puts) == 1 and "sha" not in puts[0]
     committed = yaml.safe_load(base64.b64decode(puts[0]["content"]))
     assert committed == {"prompt": "Sei Platone.", "LLM": {"L": {"model_name": "m"}}}
-
-
-def test_keep_awake_pings_the_public_url(unified, monkeypatch):
-    from aiohttp import web
-
-    hits = []
-    two_hits = asyncio.Event()
-
-    async def ota(request):
-        hits.append(request.path)
-        if len(hits) >= 2:
-            two_hits.set()
-        return web.Response(text="ok")
-
-    async def run():
-        target = web.Application()
-        target.router.add_get("/xiaozhi/ota/", ota)
-        fake = TestServer(target)
-        await fake.start_server()
-        monkeypatch.setenv("RENDER_EXTERNAL_URL", str(fake.make_url("")))
-        monkeypatch.setattr(unified, "KEEP_AWAKE_INTERVAL_S", 0.05)
-        client = await _client(make_server(unified, None))
-        try:
-            # conftest turns asyncio.sleep into a no-op, so wait on the hits themselves
-            await asyncio.wait_for(two_hits.wait(), timeout=5)
-        finally:
-            await client.close()
-            await fake.close()
-
-    asyncio.run(run())
-    assert len(hits) >= 2 and hits[0] == "/xiaozhi/ota/"
