@@ -835,7 +835,7 @@ Maximum 2 sentences per response. Answer the core query immediately.`
         // Load / Save Prompt
         async function loadPrompt() {
             try {
-                const res = await fetch('/api/prompt');
+                const res = await apiFetch('/api/prompt');
                 if (res.ok) {
                     const text = await res.text();
                     document.getElementById('systemPromptText').value = text;
@@ -849,7 +849,7 @@ Maximum 2 sentences per response. Answer the core query immediately.`
             const content = document.getElementById('systemPromptText').value;
             const lang = document.getElementById('charLanguage').value;
             try {
-                const res = await fetch('/api/prompt', {
+                const res = await apiFetch('/api/prompt', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ prompt: content, language: lang })
@@ -864,10 +864,44 @@ Maximum 2 sentences per response. Answer the core query immediately.`
             }
         }
 
+        // ---- Admin token: every /api/* call sends X-Admin-Token ----
+        const ADMIN_TOKEN_KEY = 'xiaozhi_admin_token';
+        let tokenPromptOpen = false;
+        let tokenPromptDeclined = false;
+        async function apiFetch(url, options = {}, retried = false) {
+            const token = localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+            const headers = Object.assign({}, options.headers || {}, token ? { 'X-Admin-Token': token } : {});
+            const res = await fetch(url, Object.assign({}, options, { headers }));
+            // One prompt at a time (the chat poll would otherwise open many)
+            if (res.status === 401 && !retried && !tokenPromptOpen && !tokenPromptDeclined) {
+                tokenPromptOpen = true;
+                const entered = window.prompt('Token amministratore della console (WEB_ADMIN_TOKEN):');
+                tokenPromptOpen = false;
+                if (entered) {
+                    localStorage.setItem(ADMIN_TOKEN_KEY, entered.trim());
+                    return apiFetch(url, options, true);
+                }
+                tokenPromptDeclined = true;  // cancelled: stop asking until reload
+            }
+            return res;
+        }
+
+        // Text is set with textContent: messages never become HTML
+        function appendChatBubble(container, text, meta) {
+            const bubble = document.createElement('div');
+            bubble.className = 'msg-bubble';
+            bubble.textContent = text;
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'msg-meta';
+            metaDiv.textContent = meta;
+            container.appendChild(bubble);
+            container.appendChild(metaDiv);
+        }
+
         // Load / Save AI Config
         async function loadAIConfig() {
             try {
-                const res = await fetch('/api/config');
+                const res = await apiFetch('/api/config');
                 if (res.ok) {
                     const cfg = await res.json();
                     if (cfg.LLM && cfg.LLM.SiliconFlowLLM) {
@@ -878,7 +912,8 @@ Maximum 2 sentences per response. Answer the core query immediately.`
                             document.getElementById('tempDisplay').textContent = llm.temperature;
                         }
                         if (llm.max_tokens) document.getElementById('maxTokensInput').value = llm.max_tokens;
-                        if (llm.api_key) document.getElementById('sfApiKeyInput').value = llm.api_key;
+                        // The server sends the key masked (••••xxxx): show it as a hint, not as a value
+                        if (llm.api_key) document.getElementById('sfApiKeyInput').placeholder = 'Chiave impostata ' + llm.api_key + ' (lascia vuoto per non cambiarla)';
                     }
                     if (cfg.TTS && cfg.TTS.CosyVoiceSiliconflow && cfg.TTS.CosyVoiceSiliconflow.voice) {
                         document.getElementById('ttsVoiceSelect').value = cfg.TTS.CosyVoiceSiliconflow.voice;
@@ -898,7 +933,7 @@ Maximum 2 sentences per response. Answer the core query immediately.`
                 voice: document.getElementById('ttsVoiceSelect').value
             };
             try {
-                const res = await fetch('/api/config', {
+                const res = await apiFetch('/api/config', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
@@ -916,7 +951,7 @@ Maximum 2 sentences per response. Answer the core query immediately.`
         // Load / Save MCP
         async function loadMCPConfig() {
             try {
-                const res = await fetch('/api/mcp');
+                const res = await apiFetch('/api/mcp');
                 if (res.ok) {
                     const data = await res.json();
                     document.getElementById('mcpConfigText').value = JSON.stringify(data, null, 2);
@@ -930,7 +965,7 @@ Maximum 2 sentences per response. Answer the core query immediately.`
             try {
                 const text = document.getElementById('mcpConfigText').value;
                 const parsed = JSON.parse(text);
-                const res = await fetch('/api/mcp', {
+                const res = await apiFetch('/api/mcp', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(parsed)
@@ -948,7 +983,7 @@ Maximum 2 sentences per response. Answer the core query immediately.`
         // Live Chat History & Web Test
         async function refreshChatHistory() {
             try {
-                const res = await fetch('/api/status');
+                const res = await apiFetch('/api/status');
                 if (res.ok) {
                     const data = await res.json();
                     if (data.history && data.history.length > 0) {
@@ -957,10 +992,8 @@ Maximum 2 sentences per response. Answer the core query immediately.`
                         data.history.forEach(msg => {
                             const div = document.createElement('div');
                             div.className = `chat-msg ${msg.role}`;
-                            div.innerHTML = `
-                                <div class="msg-bubble">${msg.content}</div>
-                                <div class="msg-meta">${msg.role === 'user' ? '👤 Utente (Microfono)' : '🤖 Assistente (Speaker)'} &bull; ${msg.time || ''}</div>
-                            `;
+                            appendChatBubble(div, msg.content,
+                                `${msg.role === 'user' ? '👤 Utente (Microfono)' : '🤖 Assistente (Speaker)'} • ${msg.time || ''}`);
                             feed.appendChild(div);
                         });
                         feed.scrollTop = feed.scrollHeight;
@@ -982,24 +1015,25 @@ Maximum 2 sentences per response. Answer the core query immediately.`
             // Append user msg immediately
             const userDiv = document.createElement('div');
             userDiv.className = 'chat-msg user';
-            userDiv.innerHTML = `<div class="msg-bubble">${query}</div><div class="msg-meta">👤 Browser &bull; Inviato</div>`;
+            appendChatBubble(userDiv, query, '👤 Browser • Inviato');
             feed.appendChild(userDiv);
             feed.scrollTop = feed.scrollHeight;
 
             try {
-                const res = await fetch('/api/chat', {
+                const res = await apiFetch('/api/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ message: query })
                 });
-                if (res.ok) {
-                    const data = await res.json();
-                    const aiDiv = document.createElement('div');
-                    aiDiv.className = 'chat-msg assistant';
-                    aiDiv.innerHTML = `<div class="msg-bubble">${data.reply}</div><div class="msg-meta">🤖 Qwen 2.5 &bull; Ora</div>`;
-                    feed.appendChild(aiDiv);
-                    feed.scrollTop = feed.scrollHeight;
-                }
+                let data = {};
+                try { data = await res.json(); } catch (_) { /* risposta non JSON */ }
+                const aiDiv = document.createElement('div');
+                aiDiv.className = 'chat-msg assistant';
+                const reply = data.reply || `Errore HTTP ${res.status}`;
+                appendChatBubble(aiDiv, reply, res.ok ? '🤖 Assistente • Ora' : `⚠️ Errore ${res.status} • Ora`);
+                feed.appendChild(aiDiv);
+                feed.scrollTop = feed.scrollHeight;
+                if (!res.ok) showToast(reply, true);
             } catch (e) {
                 showToast("Errore chat: " + e.message, true);
             }

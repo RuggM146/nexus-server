@@ -44,6 +44,11 @@ async def load_config():
     else:
         # 合并配置
         config = merge_configs(default_config, custom_config)
+
+    # API keys from environment variables (e.g. SILICONFLOW_API_KEY on Render)
+    from core.web_security import apply_env_secrets
+
+    apply_env_secrets(config)
     # 初始化目录
     ensure_directories(config)
 

@@ -1,4 +1,4 @@
-﻿server:
+server:
   ip: 0.0.0.0
   port: 8000
   http_port: 8003
@@ -16,7 +16,7 @@ selected_module:
 ASR:
   OpenaiASR:
     type: openai
-    api_key: sk-rwndxsrgjcqwmdsxufvbxqxgthddgnzwjhdiygqhnuerubsk
+    api_key: ""  # da variabile d'ambiente SILICONFLOW_API_KEY
     base_url: https://api.siliconflow.cn/v1/audio/transcriptions
     model_name: FunAudioLLM/SenseVoiceSmall
     output_dir: tmp/
@@ -26,7 +26,7 @@ LLM:
     type: openai
     base_url: https://api.siliconflow.cn/v1
     model_name: Qwen/Qwen2.5-7B-Instruct
-    api_key: sk-rwndxsrgjcqwmdsxufvbxqxgthddgnzwjhdiygqhnuerubsk
+    api_key: ""  # da variabile d'ambiente SILICONFLOW_API_KEY
     temperature: 0.7
     max_tokens: 500
 
@@ -36,5 +36,5 @@ TTS:
     model: FunAudioLLM/CosyVoice2-0.5B
     voice: FunAudioLLM/CosyVoice2-0.5B:alex
     output_dir: tmp/
-    access_token: sk-rwndxsrgjcqwmdsxufvbxqxgthddgnzwjhdiygqhnuerubsk
+    access_token: ""  # da variabile d'ambiente SILICONFLOW_API_KEY
     response_format: wav

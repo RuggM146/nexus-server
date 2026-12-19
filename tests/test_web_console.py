@@ -1,0 +1,270 @@
+"""Tests for the Web Console API (core/unified_server.py + core/web_security.py).
+
+The heavy runtime modules (ASR/LLM/TTS providers, connection handler) are
+replaced with stubs, so these tests need only aiohttp, PyYAML and pytest.
+"""
+
+import asyncio
+import importlib
+import sys
+import types
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+STUBBED_MODULES = {
+    "config.logger": {"setup_logging": lambda *a, **k: None},
+    "core.api.ota_handler": {"OTAHandler": object},
+    "core.api.vision_handler": {"VisionHandler": object},
+    "core.connection": {"ConnectionHandler": object},
+    "core.auth": {"AuthManager": object, "AuthenticationError": Exception},
+    "core.utils.modules_initialize": {"initialize_modules": lambda *a, **k: {}},
+}
+
+
+class _Logger:
+    def bind(self, **kwargs):
+        return self
+
+    def info(self, *a, **k):
+        pass
+
+    error = warning = info
+
+
+class SyncGeneratorLLM:
+    """Like the OpenAI provider: response() is a synchronous generator."""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+        self.calls = []
+
+    def response(self, session_id, dialogue, **kwargs):
+        self.calls.append((session_id, dialogue))
+        for c in self.chunks:
+            yield c
+
+
+class AsyncGeneratorLLM:
+    async def _gen(self):
+        for c in ["Ciao", " ", "async"]:
+            yield c
+
+    def response(self, session_id, dialogue, **kwargs):
+        return self._gen()
+
+
+class CoroutineLLM:
+    async def response(self, session_id, dialogue, **kwargs):
+        return "da coroutine"
+
+
+class FailingLLM:
+    def response(self, session_id, dialogue, **kwargs):
+        raise RuntimeError("chiave non valida")
+        yield  # pragma: no cover
+
+
+@pytest.fixture
+def unified(monkeypatch):
+    for name, attrs in STUBBED_MODULES.items():
+        mod = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(mod, k, v)
+        monkeypatch.setitem(sys.modules, name, mod)
+    sys.modules.pop("core.unified_server", None)
+    module = importlib.import_module("core.unified_server")
+    yield module
+    sys.modules.pop("core.unified_server", None)
+
+
+def make_server(module, llm, config=None):
+    server = module.UnifiedServer.__new__(module.UnifiedServer)
+    server.config = config or {
+        "server": {"auth_key": "jwt-secret"},
+        "LLM": {"SiliconFlowLLM": {"api_key": "sk-abcdefghijklmnop1234", "model_name": "Qwen"}},
+    }
+    server.logger = _Logger()
+    server.config_lock = asyncio.Lock()
+    server._llm = llm
+    server.last_connected_device = "test"
+    server.active_sessions_count = 0
+    async def _noop(request):
+        from aiohttp import web
+
+        return web.Response(text="ok")
+
+    server.ota_handler = types.SimpleNamespace(
+        handle_get=_noop, handle_post=_noop, handle_options=_noop, handle_download=_noop
+    )
+    server.vision_handler = types.SimpleNamespace(handle_get=_noop, handle_post=_noop, handle_options=_noop)
+    return server
+
+
+async def _client(server):
+    client = TestClient(TestServer(server.create_app()))
+    await client.start_server()
+    return client
+
+
+TOKEN = {"X-Admin-Token": "s3cret"}
+
+
+@pytest.fixture(autouse=True)
+def admin_token(monkeypatch):
+    monkeypatch.setenv("WEB_ADMIN_TOKEN", "s3cret")
+
+
+@pytest.mark.parametrize(
+    "llm, expected",
+    [
+        (SyncGeneratorLLM(["Ciao", ", come ", "stai?"]), "Ciao, come stai?"),
+        (AsyncGeneratorLLM(), "Ciao async"),
+        (CoroutineLLM(), "da coroutine"),
+    ],
+)
+def test_chat_handles_every_llm_return_type(unified, llm, expected):
+    async def run():
+        client = await _client(make_server(unified, llm))
+        try:
+            res = await client.post("/api/chat", json={"message": "ciao"}, headers=TOKEN)
+            assert res.status == 200
+            assert (await res.json())["reply"] == expected
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_chat_passes_session_id_and_system_prompt(unified):
+    llm = SyncGeneratorLLM(["ok"])
+
+    async def run():
+        client = await _client(make_server(unified, llm))
+        try:
+            await client.post("/api/chat", json={"message": "domanda"}, headers=TOKEN)
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    session_id, dialogue = llm.calls[0]
+    assert session_id == "web-session"
+    assert dialogue[0]["role"] == "system"
+    assert dialogue[-1] == {"role": "user", "content": "domanda"}
+
+
+def test_chat_reports_llm_errors_without_crashing(unified):
+    async def run():
+        client = await _client(make_server(unified, FailingLLM()))
+        try:
+            res = await client.post("/api/chat", json={"message": "ciao"}, headers=TOKEN)
+            assert res.status == 502
+            assert "chiave non valida" in (await res.json())["reply"]
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_api_requires_admin_token(unified):
+    async def run():
+        client = await _client(make_server(unified, SyncGeneratorLLM(["x"])))
+        try:
+            for method, path in [("GET", "/api/config"), ("POST", "/api/mcp"), ("POST", "/api/chat")]:
+                res = await client.request(method, path, json={})
+                assert res.status == 401, path
+                res = await client.request(method, path, json={}, headers={"X-Admin-Token": "wrong"})
+                assert res.status == 401, path
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_api_refused_from_internet_without_configured_token(unified, monkeypatch):
+    monkeypatch.delenv("WEB_ADMIN_TOKEN")
+
+    async def run():
+        client = await _client(make_server(unified, SyncGeneratorLLM(["x"])))
+        try:
+            # Requests through Render's proxy carry X-Forwarded-For
+            res = await client.get("/api/config", headers={"X-Forwarded-For": "203.0.113.5"})
+            assert res.status == 403
+            # Plain localhost (local development) is allowed
+            res = await client.get("/api/config")
+            assert res.status == 200
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_index_page_stays_public(unified):
+    async def run():
+        client = await _client(make_server(unified, None))
+        try:
+            res = await client.get("/")
+            assert res.status == 200
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_get_config_masks_secrets(unified):
+    async def run():
+        client = await _client(make_server(unified, None))
+        try:
+            res = await client.get("/api/config", headers=TOKEN)
+            body = await res.text()
+            data = await res.json()
+        finally:
+            await client.close()
+        assert "sk-abcdefghijklmnop1234" not in body
+        assert "jwt-secret" not in body
+        assert data["LLM"]["SiliconFlowLLM"]["api_key"] == "••••1234"
+        assert data["LLM"]["SiliconFlowLLM"]["model_name"] == "Qwen"
+
+    asyncio.run(run())
+
+
+def test_post_config_ignores_masked_key(unified, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    server = make_server(unified, None)
+
+    async def run():
+        client = await _client(server)
+        try:
+            res = await client.post(
+                "/api/config",
+                json={"api_key": "••••1234", "temperature": 0.3},
+                headers=TOKEN,
+            )
+            assert res.status == 200
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    llm_cfg = server.config["LLM"]["SiliconFlowLLM"]
+    assert llm_cfg["api_key"] == "sk-abcdefghijklmnop1234"
+    assert llm_cfg["temperature"] == 0.3
+
+
+def test_env_secrets_fill_config_and_are_not_saved(monkeypatch):
+    from core.web_security import apply_env_secrets, strip_env_secrets
+
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-from-env")
+    config = {
+        "LLM": {"SiliconFlowLLM": {"api_key": ""}},
+        "ASR": {"OpenaiASR": {"api_key": ""}},
+        "TTS": {"CosyVoiceSiliconflow": {"access_token": ""}},
+    }
+    apply_env_secrets(config)
+    assert config["LLM"]["SiliconFlowLLM"]["api_key"] == "sk-from-env"
+    assert config["ASR"]["OpenaiASR"]["api_key"] == "sk-from-env"
+    assert config["TTS"]["CosyVoiceSiliconflow"]["access_token"] == "sk-from-env"
+
+    saved = strip_env_secrets(config)
+    assert saved["LLM"]["SiliconFlowLLM"]["api_key"] == ""
+    assert config["LLM"]["SiliconFlowLLM"]["api_key"] == "sk-from-env"  # original untouched

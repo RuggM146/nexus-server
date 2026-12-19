@@ -2,8 +2,9 @@ import os
 import json
 import yaml
 import asyncio
+import inspect
 from aiohttp import web
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
@@ -12,8 +13,55 @@ from core.connection import ConnectionHandler
 from core.auth import AuthManager, AuthenticationError
 from core.utils.modules_initialize import initialize_modules
 from core.chat_history import get_chat_history, record_chat_message
+from core.web_security import (
+    admin_api_middleware,
+    is_masked,
+    mask_secrets,
+    strip_env_secrets,
+)
 
 TAG = __name__
+
+# Max seconds to wait for the LLM in the web chat before answering with an error.
+WEB_CHAT_TIMEOUT_S = 45
+# Previous web-chat turns sent to the LLM as context.
+WEB_CHAT_CONTEXT_MESSAGES = 6
+
+
+def _drain_llm_chunks(chunks) -> str:
+    """Consumes a synchronous LLM stream. Runs in a worker thread so the
+    blocking HTTP reads never stall the event loop (and the device audio)."""
+    parts: List[str] = []
+    for chunk in chunks:
+        # response_with_functions() yields (content, tool_calls) tuples
+        if isinstance(chunk, tuple):
+            chunk = chunk[0]
+        if chunk:
+            parts.append(str(chunk))
+    return "".join(parts)
+
+
+async def collect_llm_reply(llm, session_id: str, dialogue: List[Dict[str, str]]) -> str:
+    """Returns the full text of llm.response(), whatever the provider returns:
+    a sync generator, an async generator, a coroutine or a plain string."""
+    result = llm.response(session_id, dialogue)
+    if inspect.isawaitable(result):
+        result = await result
+    if result is None:
+        return ""
+    if isinstance(result, str):
+        return result
+    if hasattr(result, "__aiter__"):
+        parts = []
+        async for chunk in result:
+            if isinstance(chunk, tuple):
+                chunk = chunk[0]
+            if chunk:
+                parts.append(str(chunk))
+        return "".join(parts)
+    if hasattr(result, "__iter__"):
+        return await asyncio.to_thread(_drain_llm_chunks, result)
+    return str(result)
 
 class AiohttpWsAdapter:
     """Adapts aiohttp.web.WebSocketResponse to match websockets.ServerConnection interface"""
@@ -112,7 +160,8 @@ class UnifiedServer:
         return web.Response(text="<h1>XiaoZhi Control Center</h1>", content_type="text/html")
 
     async def handle_get_config(self, request: web.Request) -> web.Response:
-        return web.json_response(self.config)
+        # Never send API keys to the browser in clear text.
+        return web.json_response(mask_secrets(self.config))
 
     async def handle_post_config(self, request: web.Request) -> web.Response:
         try:
@@ -125,7 +174,7 @@ class UnifiedServer:
                     self.config["LLM"]["SiliconFlowLLM"]["temperature"] = float(data["temperature"])
                 if "max_tokens" in data and "SiliconFlowLLM" in self.config.get("LLM", {}):
                     self.config["LLM"]["SiliconFlowLLM"]["max_tokens"] = int(data["max_tokens"])
-                if "api_key" in data and data["api_key"]:
+                if data.get("api_key") and not is_masked(data["api_key"]):
                     if "SiliconFlowLLM" in self.config.get("LLM", {}):
                         self.config["LLM"]["SiliconFlowLLM"]["api_key"] = data["api_key"]
                     if "CosyVoiceSiliconflow" in self.config.get("TTS", {}):
@@ -140,7 +189,8 @@ class UnifiedServer:
                 # Save to data/.config.yaml
                 config_path = os.path.join(os.getcwd(), "data", ".config.yaml")
                 with open(config_path, "w", encoding="utf-8") as f:
-                    yaml.dump(self.config, f, allow_unicode=True)
+                    # Keys provided via environment variables are not written to disk
+                    yaml.dump(strip_env_secrets(self.config), f, allow_unicode=True)
 
                 # Re-initialize modules
                 modules = initialize_modules(
@@ -218,44 +268,57 @@ class UnifiedServer:
     async def handle_post_chat(self, request: web.Request) -> web.Response:
         try:
             data = await request.json()
-            message = data.get("message", "").strip()
-            if not message:
-                return web.json_response({"reply": "Messaggio vuoto."})
+            if not isinstance(data, dict):
+                raise ValueError("JSON object expected")
+        except Exception:
+            return web.json_response({"reply": "Richiesta non valida (JSON atteso)."}, status=400)
+        message = str(data.get("message", "")).strip()
+        if not message:
+            return web.json_response({"reply": "Messaggio vuoto."}, status=400)
 
-            record_chat_message("user", message)
+        if not self._llm:
+            return web.json_response(
+                {"reply": "LLM non inizializzato: controlla la configurazione e la chiave API."},
+                status=503,
+            )
 
-            # Query the active LLM
-            prompt_path = os.path.join(os.getcwd(), "agent-base-prompt.txt")
-            system_prompt = "You are a helpful assistant."
-            if os.path.exists(prompt_path):
-                with open(prompt_path, "r", encoding="utf-8") as f:
-                    system_prompt = f.read()
+        prompt_path = os.path.join(os.getcwd(), "agent-base-prompt.txt")
+        system_prompt = "You are a helpful assistant."
+        if os.path.exists(prompt_path):
+            with open(prompt_path, "r", encoding="utf-8") as f:
+                system_prompt = f.read()
 
-            dialogue = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": message}
-            ]
+        # Short context: the last turns of the shared chat history
+        context = [
+            {"role": m["role"], "content": m["content"]}
+            for m in get_chat_history()[-WEB_CHAT_CONTEXT_MESSAGES:]
+            if m.get("role") in ("user", "assistant")
+        ]
+        dialogue = [{"role": "system", "content": system_prompt}, *context,
+                    {"role": "user", "content": message}]
+        record_chat_message("user", message)
 
-            full_reply = ""
-            if self._llm:
-                response = self._llm.response("web-session", dialogue)
-                if hasattr(response, "__iter__") and not asyncio.iscoroutine(response):
-                    for chunk in response:
-                        if chunk:
-                            full_reply += str(chunk)
-                elif asyncio.iscoroutine(response):
-                    full_reply = await response
-                else:
-                    full_reply = str(response)
-            else:
-                full_reply = f"Ricevuto: {message}. (LLM in inizializzazione)"
-
-            clean_reply = full_reply.strip() or "Nessuna risposta."
-            record_chat_message("assistant", clean_reply)
-            return web.json_response({"reply": clean_reply})
+        try:
+            full_reply = await asyncio.wait_for(
+                collect_llm_reply(self._llm, "web-session", dialogue),
+                timeout=WEB_CHAT_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            self.logger.bind(tag=TAG).error(f"Web chat: LLM timeout after {WEB_CHAT_TIMEOUT_S}s")
+            return web.json_response(
+                {"reply": f"L'LLM non ha risposto entro {WEB_CHAT_TIMEOUT_S} secondi."},
+                status=504,
+            )
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"Error in web chat: {e}")
-            return web.json_response({"reply": f"Errore durante l'elaborazione: {e}"}, status=500)
+            self.logger.bind(tag=TAG).error(f"Error in web chat: {type(e).__name__}: {e}")
+            return web.json_response(
+                {"reply": f"Errore durante l'elaborazione: {type(e).__name__}: {e}"},
+                status=502,
+            )
+
+        clean_reply = full_reply.strip() or "Nessuna risposta."
+        record_chat_message("assistant", clean_reply)
+        return web.json_response({"reply": clean_reply})
 
     async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=30.0)
@@ -295,7 +358,8 @@ class UnifiedServer:
         return ws
 
     def create_app(self) -> web.Application:
-        app = web.Application()
+        # /api/* (config, prompt, MCP, chat) requires WEB_ADMIN_TOKEN
+        app = web.Application(middlewares=[admin_api_middleware])
 
         # Web Manager & REST APIs
         app.router.add_get("/", self.handle_index)

@@ -5,3 +5,10 @@ services:
     plan: free
     region: frankfurt
     dockerfilePath: ./Dockerfile
+    envVars:
+      # Chiave SiliconFlow per ASR, LLM e TTS (non va mai scritta nel repository)
+      - key: SILICONFLOW_API_KEY
+        sync: false
+      # Password della Web Console: senza, /api/* risponde solo da localhost
+      - key: WEB_ADMIN_TOKEN
+        generateValue: true
