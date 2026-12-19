@@ -11,6 +11,8 @@ API keys are never written here: the repository is public.
 
 import base64
 import os
+import re
+import time
 
 import aiohttp
 import yaml
@@ -33,7 +35,47 @@ def extract_settings(config: dict) -> dict:
     tts = config.get("TTS", {}).get(tts_name)
     if tts is not None and "voice" in tts:
         settings["TTS"] = {tts_name: {"voice": tts["voice"]}}
+    if "nexus_device" in config:
+        settings["nexus_device"] = config["nexus_device"]
+        settings["wakeup_words"] = config.get("wakeup_words", [])
     return settings
+
+
+# ---- Board settings, delivered with the board's next version check (core/api/ota_handler.py)
+
+WAKE_WORD_RE = re.compile(r"^[a-z]+( [a-z]+){0,4}$")  # English words: the on-board model spells them
+
+# The Wi-Fi password is a secret: kept in memory only (never in console.yaml, the repository is
+# public) until the board it was meant for collects it, then dropped.
+pending_wifi: dict = {}
+last_device_id = None  # board that last checked in: the Wi-Fi goes to it only
+
+
+def wake_word_error(wake_word, threshold):
+    if not isinstance(wake_word, str) or not WAKE_WORD_RE.match(wake_word):
+        return "La wake word deve avere da 1 a 5 parole inglesi, solo lettere minuscole."
+    if not isinstance(threshold, int) or not 5 <= threshold <= 50:
+        return "La soglia deve essere un numero intero tra 5 e 50."
+    return None
+
+
+def wifi_error(ssid, password):
+    if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32:
+        return "Il nome della rete deve avere da 1 a 32 caratteri."
+    if not isinstance(password, str) or not (password == "" or 8 <= len(password) <= 63):
+        return "La password deve avere da 8 a 63 caratteri (vuota solo per reti aperte)."
+    return None
+
+
+def device_settings_for(config: dict, device_id) -> dict:
+    """The "nexus" block of the version-check reply for this device."""
+    global last_device_id
+    last_device_id = device_id
+    nexus = dict(config.get("nexus_device") or {})
+    if pending_wifi.get("device_id") == device_id and "password" in pending_wifi:
+        nexus["wifi"] = {"ssid": pending_wifi["ssid"], "password": pending_wifi.pop("password")}
+        pending_wifi["delivered_at"] = time.strftime("%H:%M")
+    return nexus
 
 
 async def save_settings(config: dict) -> bool:

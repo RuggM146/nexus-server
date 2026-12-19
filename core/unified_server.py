@@ -12,6 +12,7 @@ from core.connection import ConnectionHandler
 from core.auth import AuthManager, AuthenticationError
 from core.utils.modules_initialize import initialize_modules
 from core.chat_history import get_chat_history, record_chat_message
+from core import console_settings
 from core.console_settings import save_settings
 from core.web_security import (
     admin_api_middleware,
@@ -237,6 +238,53 @@ class UnifiedServer:
         self.logger.bind(tag=TAG).info("Personality prompt updated from Web Manager")
         return web.json_response(result)
 
+    async def handle_get_device(self, request: web.Request) -> web.Response:
+        wifi = console_settings.pending_wifi
+        return web.json_response({
+            **(self.config.get("nexus_device") or {}),
+            "device_id": console_settings.last_device_id,
+            # never the password
+            "wifi": {k: wifi[k] for k in ("ssid", "device_id", "delivered_at") if k in wifi} or None,
+        })
+
+    async def handle_post_device(self, request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"success": False, "error": "JSON atteso"}, status=400)
+        data = data if isinstance(data, dict) else {}
+        wake_word = " ".join(str(data.get("wake_word", "")).lower().split())
+        threshold = data.get("wake_threshold")
+        error = console_settings.wake_word_error(wake_word, threshold)
+        if error:
+            return web.json_response({"success": False, "error": error}, status=400)
+        async with self.config_lock:
+            self.config["nexus_device"] = {"wake_word": wake_word, "wake_threshold": threshold}
+            # The board sends the wake word as text: the server stays silent on it (listenMessageHandler)
+            self.config["wakeup_words"] = [wake_word.replace(" ", "")]
+            result = await self._persist_settings()
+        return web.json_response(result)
+
+    async def handle_post_device_wifi(self, request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"success": False, "error": "JSON atteso"}, status=400)
+        data = data if isinstance(data, dict) else {}
+        ssid, password = data.get("ssid"), data.get("password", "")
+        error = console_settings.wifi_error(ssid, password)
+        if error:
+            return web.json_response({"success": False, "error": error}, status=400)
+        if not console_settings.last_device_id:
+            return web.json_response(
+                {"success": False, "error": "La scheda non si è ancora collegata: accendila e riprova."}, status=409
+            )
+        console_settings.pending_wifi.clear()
+        console_settings.pending_wifi.update(
+            {"ssid": ssid, "password": password, "device_id": console_settings.last_device_id}
+        )
+        return web.json_response({"success": True})
+
     async def handle_get_mcp(self, request: web.Request) -> web.Response:
         mcp_paths = [
             os.path.join(os.getcwd(), "data", ".mcp_server_settings.json"),
@@ -368,6 +416,9 @@ class UnifiedServer:
         app.router.add_post("/api/config", self.handle_post_config)
         app.router.add_get("/api/prompt", self.handle_get_prompt)
         app.router.add_post("/api/prompt", self.handle_post_prompt)
+        app.router.add_get("/api/device", self.handle_get_device)
+        app.router.add_post("/api/device", self.handle_post_device)
+        app.router.add_post("/api/device/wifi", self.handle_post_device_wifi)
         app.router.add_get("/api/mcp", self.handle_get_mcp)
         app.router.add_post("/api/mcp", self.handle_post_mcp)
         app.router.add_get("/api/status", self.handle_get_status)

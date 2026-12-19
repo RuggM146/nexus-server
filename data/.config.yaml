@@ -3,6 +3,10 @@ server:
   port: 8000
   http_port: 8003
   websocket: wss://xiaozhi-server-icnq.onrender.com/xiaozhi/v1/
+  # Indirizzo pubblico: la scheda scarica da qui gli aggiornamenti in data/bin (esp32-s3-audio-board_<versione>.bin)
+  vision_explain: https://xiaozhi-server-icnq.onrender.com/mcp/vision/explain
+  # Ora italiana per la scheda (CET; con l'ora legale sarebbe 2)
+  timezone_offset: 1
 
 # Frasi che chiudono subito la conversazione: confrontate senza spazi, punteggiatura e maiuscole
 exit_commands:
@@ -11,7 +15,11 @@ exit_commands:
   - "stop"
   - "spegniti"
   - "fermati"
-# Wake word del firmware Nexus: il server la confronta senza spazi né punteggiatura
+# Wake word della scheda, modificabile dal pannello: parole inglesi; soglia 5-50, più bassa = più sensibile
+nexus_device:
+  wake_word: "hey nexus"
+  wake_threshold: 15
+# La stessa wake word senza spazi: il server la riconosce e non risponde
 wakeup_words:
   - "heynexus"
 # Dopo la wake word niente saluto: la scheda deve restare in ascolto della domanda

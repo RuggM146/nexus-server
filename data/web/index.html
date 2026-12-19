@@ -720,10 +720,54 @@
                 </div>
 
                 <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid var(--border-active); padding: 1.25rem; border-radius: 14px; margin-top: 1rem;">
-                    <div style="font-weight: 700; margin-bottom: 0.35rem; color: #a5b4fc;">🗣️ Wake Word Vocale Attiva:</div>
+                    <div style="font-weight: 700; margin-bottom: 0.35rem; color: #a5b4fc;">🗣️ Dopo ogni risposta</div>
                     <div style="color: var(--text-muted); font-size: 0.9rem; line-height: 1.5;">
-                        Il firmware Nexus risponde a <strong>"hey nexus"</strong> (pronuncia inglese). Dopo ogni risposta torna in attesa: per la domanda successiva ripeti la wake word o premi <strong>K2</strong>.
+                        La scheda resta in ascolto <strong>8 secondi</strong> se la risposta finiva con una domanda, <strong>4</strong> altrimenti: se parli continua la conversazione, se no torna in attesa della wake word. La chat si ricorda quello che vi siete detti finché non passa un'ora di silenzio o cambi personalità. Per chiudere subito: <strong>"basta"</strong>, <strong>"stop"</strong>, <strong>"spegniti"</strong>.
                     </div>
+                </div>
+            </div>
+
+            <div class="grid-2" style="margin-top: 1.5rem;">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <div class="card-title">🗣️ Wake Word</div>
+                            <div class="card-subtitle">La scheda la riceve entro 10 minuti, quando è in attesa, e si riavvia da sola per applicarla.</div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Parole (inglesi, solo lettere: il modello della scheda le pronuncia all'inglese)</label>
+                        <input type="text" id="wakeWordInput" placeholder="hey nexus">
+                    </div>
+                    <div class="form-group">
+                        <label>
+                            <span>Soglia (più bassa = la sente più facilmente, ma si sveglia anche per sbaglio)</span>
+                            <span class="range-val" id="wakeThresholdDisplay">15</span>
+                        </label>
+                        <div class="range-container">
+                            <input type="range" id="wakeThresholdSlider" min="5" max="50" step="1" value="15" oninput="document.getElementById('wakeThresholdDisplay').textContent = this.value">
+                        </div>
+                    </div>
+                    <button class="btn btn-primary" onclick="saveWakeWord()">💾 Salva Wake Word</button>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <div class="card-title">📶 Nuova Rete Wi-Fi</div>
+                            <div class="card-subtitle">Si aggiunge a quelle che la scheda conosce già: al prossimo avvio si collega a quella che trova. Va inviata mentre la scheda è ancora connessa.</div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Nome della rete (SSID)</label>
+                        <input type="text" id="wifiSsidInput" autocomplete="off">
+                    </div>
+                    <div class="form-group">
+                        <label>Password (resta solo in memoria finché la scheda la riceve, poi viene cancellata)</label>
+                        <input type="password" id="wifiPasswordInput" autocomplete="new-password">
+                    </div>
+                    <button class="btn btn-primary" onclick="sendWifi()">📤 Invia alla scheda</button>
+                    <div id="wifiStatus" style="color: var(--text-muted); font-size: 0.85rem; margin-top: 0.75rem;"></div>
                 </div>
             </div>
         </div>
@@ -951,6 +995,72 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
             }
         }
 
+
+        // ---- Board: wake word and Wi-Fi (delivered with the board's next check-in)
+        async function loadDeviceSettings() {
+            try {
+                const res = await apiFetch('/api/device');
+                if (!res.ok) return;
+                const d = await res.json();
+                if (d.wake_word) document.getElementById('wakeWordInput').value = d.wake_word;
+                if (d.wake_threshold) {
+                    document.getElementById('wakeThresholdSlider').value = d.wake_threshold;
+                    document.getElementById('wakeThresholdDisplay').textContent = d.wake_threshold;
+                }
+                const status = document.getElementById('wifiStatus');
+                if (d.wifi && d.wifi.delivered_at) {
+                    status.textContent = `Rete "${d.wifi.ssid}" consegnata alla scheda alle ${d.wifi.delivered_at}.`;
+                } else if (d.wifi) {
+                    status.textContent = `Rete "${d.wifi.ssid}" in attesa: la scheda la prende entro 10 minuti.`;
+                } else {
+                    status.textContent = d.device_id ? `Scheda collegata: ${d.device_id}` : 'La scheda non si è ancora collegata dall\'ultimo riavvio del server.';
+                }
+            } catch (e) {
+                console.error("Errore caricamento scheda:", e);
+            }
+        }
+
+        async function postJson(url, payload) {
+            const res = await apiFetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            return [res, await res.json().catch(() => ({}))];
+        }
+
+        async function saveWakeWord() {
+            try {
+                const [res, data] = await postJson('/api/device', {
+                    wake_word: document.getElementById('wakeWordInput').value,
+                    wake_threshold: parseInt(document.getElementById('wakeThresholdSlider').value)
+                });
+                if (!res.ok) showToast(data.error || "Errore nel salvataggio", true);
+                else if (data.persisted) showToast("Wake word salvata: la scheda la applica entro 10 minuti.");
+                else showToast(data.warning, true);
+            } catch (e) {
+                showToast("Errore: " + e.message, true);
+            }
+        }
+
+        async function sendWifi() {
+            try {
+                const [res, data] = await postJson('/api/device/wifi', {
+                    ssid: document.getElementById('wifiSsidInput').value,
+                    password: document.getElementById('wifiPasswordInput').value
+                });
+                if (!res.ok) {
+                    showToast(data.error || "Errore nell'invio", true);
+                } else {
+                    document.getElementById('wifiPasswordInput').value = '';
+                    showToast("Rete in attesa: la scheda la prende entro 10 minuti.");
+                    loadDeviceSettings();
+                }
+            } catch (e) {
+                showToast("Errore: " + e.message, true);
+            }
+        }
+
         // Load / Save MCP
         async function loadMCPConfig() {
             try {
@@ -1047,6 +1157,7 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
             loadPrompt();
             loadAIConfig();
             loadMCPConfig();
+            loadDeviceSettings();
             setInterval(refreshChatHistory, 3000);
         });
     </script>

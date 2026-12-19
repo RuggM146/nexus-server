@@ -339,3 +339,46 @@ def test_save_settings_commits_to_github(tmp_path, monkeypatch):
     assert len(puts) == 1 and "sha" not in puts[0]
     committed = yaml.safe_load(base64.b64decode(puts[0]["content"]))
     assert committed == {"prompt": "Sei Platone.", "LLM": {"L": {"model_name": "m"}}}
+
+
+def test_board_settings_and_wifi_handoff(unified, tmp_path, monkeypatch):
+    from core import console_settings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(console_settings, "pending_wifi", {})
+    monkeypatch.setattr(console_settings, "last_device_id", None)
+    server = make_server(unified, None)
+
+    async def run():
+        client = await _client(server)
+        try:
+            res = await client.post("/api/device", json={"wake_word": "Ciao 2", "wake_threshold": 15}, headers=TOKEN)
+            assert res.status == 400
+            res = await client.post("/api/device", json={"wake_word": " Hey  Nexus ", "wake_threshold": 12}, headers=TOKEN)
+            assert res.status == 200
+            # No board has checked in yet: nowhere to send the network
+            res = await client.post("/api/device/wifi", json={"ssid": "Casa", "password": "segreta123"}, headers=TOKEN)
+            assert res.status == 409
+
+            assert console_settings.device_settings_for(server.config, "board") == {
+                "wake_word": "hey nexus", "wake_threshold": 12}
+            res = await client.post("/api/device/wifi", json={"ssid": "Casa", "password": "corta"}, headers=TOKEN)
+            assert res.status == 400
+            res = await client.post("/api/device/wifi", json={"ssid": "Casa", "password": "segreta123"}, headers=TOKEN)
+            assert res.status == 200
+
+            res = await client.get("/api/device", headers=TOKEN)
+            assert "segreta123" not in await res.text()
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert server.config["wakeup_words"] == ["heynexus"]
+    # Another device does not get the password; the board gets it once
+    assert "wifi" not in console_settings.device_settings_for(server.config, "intruder")
+    assert "wifi" not in console_settings.device_settings_for(server.config, "intruder")
+    assert console_settings.device_settings_for(server.config, "board")["wifi"] == {
+        "ssid": "Casa", "password": "segreta123"}
+    assert "wifi" not in console_settings.device_settings_for(server.config, "board")
+    saved = (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")
+    assert "hey nexus" in saved and "segreta123" not in saved

@@ -11,6 +11,7 @@ from aiohttp import web
 
 from core.auth import AuthManager
 from core.utils.util import get_local_ip, get_vision_url
+from core.console_settings import device_settings_for
 from core.api.base_handler import BaseHandler
 
 TAG = __name__
@@ -296,6 +297,9 @@ class OTAHandler(BaseHandler):
                 self.logger.bind(tag=TAG).info(
                     f"未配置MQTT网关，为设备 {device_id} 下发WebSocket配置"
                 )
+
+            # Nexus: wake word and Wi-Fi chosen in the web console (core/console_settings.py)
+            return_json["nexus"] = device_settings_for(self.config, device_id)
 
             # Now check firmware files for updates
             try:
