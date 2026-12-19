@@ -6,12 +6,14 @@ Firmware: 78/xiaozhi-esp32 (ESP-IDF 5.x), in un repository separato.
 ## Server
 - `app.py` avvia `core/unified_server.py` (aiohttp, una sola porta `$PORT`): OTA `/xiaozhi/ota/`, WebSocket `/xiaozhi/v1/`, Web Console `/` (`data/web/index.html`), API `/api/config|prompt|mcp|status|chat`.
 - Deploy: Render (Docker, piano Free, 512 MB, disco azzerato a ogni riavvio) → https://xiaozhi-server-icnq.onrender.com
-- Provider (`data/.config.yaml`): ASR Groq `whisper-large-v3-turbo` (lingua `it`), LLM Gemini `gemini-flash-lite-latest` (endpoint OpenAI-compatibile), TTS Edge `it-IT-IsabellaNeural` (gratuito, senza chiave). SiliconFlow abbandonato: chiede un documento cinese e non supporta l'italiano. Niente modelli locali: non stanno in 512 MB.
+- Provider (`data/.config.yaml`): ASR Groq `whisper-large-v3` (lingua `it`), LLM Gemini `gemini-flash-lite-latest` (endpoint OpenAI-compatibile), TTS Edge `it-IT-IsabellaNeural` (gratuito, senza chiave). SiliconFlow abbandonato: chiede un documento cinese e non supporta l'italiano. Niente modelli locali: non stanno in 512 MB.
+- Render Free spegne il servizio dopo 15 min senza traffico (riaccensione ~1 min) e azzera il disco: il server si richiama da solo ogni 10 min (`RENDER_EXTERNAL_URL`, `KEEP_AWAKE_INTERVAL_S` in `core/unified_server.py`). Acceso 24/7 usa ~744 delle 750 ore gratuite al mese del workspace.
+- Impostazioni dalla console (personalità = chiave `prompt`, modello, temperatura, token, voce): applicate subito e salvate in `data/console.yaml` (`core/console_settings.py`), che vince su `data/.config.yaml`. Con `GITHUB_TOKEN` su Render il file viene committato su main e Render si riaggiorna: prima di pushare dal clone locale fai `git pull`. Le chiavi API non ci finiscono mai.
 - `/api/*` richiede l'header `X-Admin-Token` = `WEB_ADMIN_TOKEN`; senza token risponde solo da localhost. Le chiavi in `GET /api/config` restano mascherate.
 - Test: `python -m pytest tests/test_web_console.py -q` (stub dei moduli pesanti, servono solo aiohttp, PyYAML, pytest).
 
 ## Segreti
-- Mai chiavi API nei file del repository (è pubblico): solo variabili d'ambiente (`GEMINI_API_KEY`, `GROQ_API_KEY`, `WEB_ADMIN_TOKEN`).
+- Mai chiavi API nei file del repository (è pubblico): solo variabili d'ambiente (`GEMINI_API_KEY`, `GROQ_API_KEY`, `WEB_ADMIN_TOKEN`, `GITHUB_TOKEN` fine-grained con solo Contents read/write su questo repository).
 - L'hook `.claude/hooks/no_secrets.py` blocca le scritture che contengono chiavi `sk-`, `gsk_` o `AIza`.
 
 ## Hardware (per il firmware)

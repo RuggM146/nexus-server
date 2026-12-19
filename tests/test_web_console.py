@@ -115,6 +115,7 @@ TOKEN = {"X-Admin-Token": "s3cret"}
 @pytest.fixture(autouse=True)
 def admin_token(monkeypatch):
     monkeypatch.setenv("WEB_ADMIN_TOKEN", "s3cret")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
 
 @pytest.mark.parametrize(
@@ -271,3 +272,101 @@ def test_env_secrets_fill_config_and_are_not_saved(monkeypatch):
     assert saved["LLM"]["GeminiLLM"]["api_key"] == ""
     assert saved["ASR"]["GroqASR"]["api_key"] == ""
     assert config["LLM"]["GeminiLLM"]["api_key"] == "gemini-from-env"  # original untouched
+
+
+def test_prompt_is_the_personality_and_is_saved_without_keys(unified, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    server = make_server(unified, None)
+
+    async def run():
+        client = await _client(server)
+        try:
+            res = await client.post("/api/prompt", json={"prompt": "  Sei Socrate.  "}, headers=TOKEN)
+            data = await res.json()
+            assert res.status == 200
+            assert data["persisted"] is False and "GITHUB_TOKEN" in data["warning"]
+            res = await client.get("/api/prompt", headers=TOKEN)
+            assert await res.text() == "Sei Socrate."
+            res = await client.post("/api/prompt", json={"prompt": " "}, headers=TOKEN)
+            assert res.status == 400
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert server.config["prompt"] == "Sei Socrate."
+    saved = (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")
+    assert "Sei Socrate." in saved and "gemini" in saved and "IsabellaNeural" in saved
+    assert "sk-abcdefghijklmnop1234" not in saved and "api_key" not in saved
+
+
+def test_save_settings_commits_to_github(tmp_path, monkeypatch):
+    import base64
+    import yaml
+    from aiohttp import web
+    from core import console_settings
+
+    monkeypatch.chdir(tmp_path)
+    puts = []
+
+    async def get_file(request):
+        if not puts:
+            return web.json_response({"message": "Not Found"}, status=404)
+        return web.json_response({"sha": "abc", "content": puts[-1]["content"]})
+
+    async def put_file(request):
+        assert request.headers["Authorization"] == "Bearer gh-test"
+        puts.append(await request.json())
+        return web.json_response({}, status=201)
+
+    async def run():
+        app = web.Application()
+        app.router.add_get("/repos/o/r/contents/data/console.yaml", get_file)
+        app.router.add_put("/repos/o/r/contents/data/console.yaml", put_file)
+        fake = TestServer(app)
+        await fake.start_server()
+        monkeypatch.setattr(console_settings, "GITHUB_API", str(fake.make_url("")).rstrip("/"))
+        monkeypatch.setenv("GITHUB_TOKEN", "gh-test")
+        monkeypatch.setenv("GITHUB_REPO", "o/r")
+        config = {"prompt": "Sei Platone.", "selected_module": {"LLM": "L"},
+                  "LLM": {"L": {"api_key": "sk-secret-value-123456789", "model_name": "m"}}}
+        try:
+            assert await console_settings.save_settings(config) is True
+            assert await console_settings.save_settings(config) is True  # unchanged: no commit
+        finally:
+            await fake.close()
+
+    asyncio.run(run())
+    assert len(puts) == 1 and "sha" not in puts[0]
+    committed = yaml.safe_load(base64.b64decode(puts[0]["content"]))
+    assert committed == {"prompt": "Sei Platone.", "LLM": {"L": {"model_name": "m"}}}
+
+
+def test_keep_awake_pings_the_public_url(unified, monkeypatch):
+    from aiohttp import web
+
+    hits = []
+    two_hits = asyncio.Event()
+
+    async def ota(request):
+        hits.append(request.path)
+        if len(hits) >= 2:
+            two_hits.set()
+        return web.Response(text="ok")
+
+    async def run():
+        target = web.Application()
+        target.router.add_get("/xiaozhi/ota/", ota)
+        fake = TestServer(target)
+        await fake.start_server()
+        monkeypatch.setenv("RENDER_EXTERNAL_URL", str(fake.make_url("")))
+        monkeypatch.setattr(unified, "KEEP_AWAKE_INTERVAL_S", 0.05)
+        client = await _client(make_server(unified, None))
+        try:
+            # conftest turns asyncio.sleep into a no-op, so wait on the hits themselves
+            await asyncio.wait_for(two_hits.wait(), timeout=5)
+        finally:
+            await client.close()
+            await fake.close()
+
+    asyncio.run(run())
+    assert len(hits) >= 2 and hits[0] == "/xiaozhi/ota/"

@@ -1,8 +1,8 @@
 import os
 import json
-import yaml
 import asyncio
 import inspect
+import aiohttp
 from aiohttp import web
 from typing import Dict, Any, List
 
@@ -13,11 +13,11 @@ from core.connection import ConnectionHandler
 from core.auth import AuthManager, AuthenticationError
 from core.utils.modules_initialize import initialize_modules
 from core.chat_history import get_chat_history, record_chat_message
+from core.console_settings import save_settings
 from core.web_security import (
     admin_api_middleware,
     is_masked,
     mask_secrets,
-    strip_env_secrets,
 )
 
 TAG = __name__
@@ -26,6 +26,9 @@ TAG = __name__
 WEB_CHAT_TIMEOUT_S = 45
 # Previous web-chat turns sent to the LLM as context.
 WEB_CHAT_CONTEXT_MESSAGES = 6
+# Render Free spins a service down after 15 minutes without inbound traffic.
+KEEP_AWAKE_INTERVAL_S = 10 * 60
+KEEP_AWAKE_TASK = web.AppKey("keep_awake", asyncio.Task)
 
 
 def _drain_llm_chunks(chunks) -> str:
@@ -186,12 +189,6 @@ class UnifiedServer:
                 if "voice" in data and tts is not None:
                     tts["voice"] = data["voice"]
 
-                # Save to data/.config.yaml
-                config_path = os.path.join(os.getcwd(), "data", ".config.yaml")
-                with open(config_path, "w", encoding="utf-8") as f:
-                    # Keys provided via environment variables are not written to disk
-                    yaml.dump(strip_env_secrets(self.config), f, allow_unicode=True)
-
                 # Re-initialize modules
                 modules = initialize_modules(
                     self.logger,
@@ -206,31 +203,43 @@ class UnifiedServer:
                 if "llm" in modules:
                     self._llm = modules["llm"]
 
+                result = await self._persist_settings()
+
             self.logger.bind(tag=TAG).info("Config updated from Web Manager")
-            return web.json_response({"success": True})
+            return web.json_response(result)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"Error updating config: {e}")
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
+    async def _persist_settings(self) -> dict:
+        """Saves the console settings; tells the page whether they survive a restart."""
+        try:
+            if await save_settings(self.config):
+                return {"success": True, "persisted": True}
+            warning = "Applicato, ma senza GITHUB_TOKEN su Render si perde al prossimo riavvio."
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"Saving console settings to GitHub failed: {e}")
+            warning = f"Applicato, ma non salvato su GitHub ({e}): si perde al prossimo riavvio."
+        return {"success": True, "persisted": False, "warning": warning}
+
     async def handle_get_prompt(self, request: web.Request) -> web.Response:
-        prompt_path = os.path.join(os.getcwd(), "agent-base-prompt.txt")
-        if os.path.exists(prompt_path):
-            with open(prompt_path, "r", encoding="utf-8") as f:
-                content = f.read()
-            return web.Response(text=content, content_type="text/plain", charset="utf-8")
-        return web.Response(text="You are a helpful voice assistant.", content_type="text/plain")
+        # The personality: rendered as {{base_prompt}} inside agent-base-prompt.txt
+        return web.Response(text=self.config.get("prompt", ""), content_type="text/plain", charset="utf-8")
 
     async def handle_post_prompt(self, request: web.Request) -> web.Response:
         try:
             data = await request.json()
-            prompt = data.get("prompt", "")
-            prompt_path = os.path.join(os.getcwd(), "agent-base-prompt.txt")
-            with open(prompt_path, "w", encoding="utf-8") as f:
-                f.write(prompt)
-            self.logger.bind(tag=TAG).info("agent-base-prompt.txt updated from Web Manager")
-            return web.json_response({"success": True})
-        except Exception as e:
-            return web.json_response({"success": False, "error": str(e)}, status=500)
+        except Exception:
+            return web.json_response({"success": False, "error": "JSON atteso"}, status=400)
+        prompt = data.get("prompt") if isinstance(data, dict) else None
+        if not isinstance(prompt, str) or not prompt.strip():
+            return web.json_response({"success": False, "error": "Il prompt è vuoto"}, status=400)
+        async with self.config_lock:
+            # New connections copy self.config, so the next conversation uses it
+            self.config["prompt"] = prompt.strip()
+            result = await self._persist_settings()
+        self.logger.bind(tag=TAG).info("Personality prompt updated from Web Manager")
+        return web.json_response(result)
 
     async def handle_get_mcp(self, request: web.Request) -> web.Response:
         mcp_paths = [
@@ -282,11 +291,7 @@ class UnifiedServer:
                 status=503,
             )
 
-        prompt_path = os.path.join(os.getcwd(), "agent-base-prompt.txt")
-        system_prompt = "You are a helpful assistant."
-        if os.path.exists(prompt_path):
-            with open(prompt_path, "r", encoding="utf-8") as f:
-                system_prompt = f.read()
+        system_prompt = self.config.get("prompt") or "You are a helpful assistant."
 
         # Short context: the last turns of the shared chat history
         context = [
@@ -357,9 +362,36 @@ class UnifiedServer:
 
         return ws
 
+    async def _start_keep_awake(self, app: web.Application):
+        """On Render, request our own public URL so the Free plan never spins us down
+        (a spun-down service takes about a minute to answer the device again)."""
+        url = os.environ.get("RENDER_EXTERNAL_URL")
+        if not url:
+            return
+
+        async def ping_forever():
+            timeout = aiohttp.ClientTimeout(total=30)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                while True:
+                    await asyncio.sleep(KEEP_AWAKE_INTERVAL_S)
+                    try:
+                        async with session.get(url.rstrip("/") + "/xiaozhi/ota/") as res:
+                            await res.read()
+                    except Exception as e:
+                        self.logger.bind(tag=TAG).warning(f"Keep-awake ping failed: {e}")
+
+        app[KEEP_AWAKE_TASK] = asyncio.create_task(ping_forever())
+
+    async def _stop_keep_awake(self, app: web.Application):
+        task = app.get(KEEP_AWAKE_TASK)
+        if task:
+            task.cancel()
+
     def create_app(self) -> web.Application:
         # /api/* (config, prompt, MCP, chat) requires WEB_ADMIN_TOKEN
         app = web.Application(middlewares=[admin_api_middleware])
+        app.on_startup.append(self._start_keep_awake)
+        app.on_cleanup.append(self._stop_keep_awake)
 
         # Web Manager & REST APIs
         app.router.add_get("/", self.handle_index)

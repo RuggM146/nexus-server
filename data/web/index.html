@@ -542,21 +542,6 @@
                     </div>
 
                     <div class="form-group">
-                        <label>Nome Personaggio</label>
-                        <input type="text" id="charName" value="Socrate" placeholder="Es. Socrate, Jarvis, XiaoZhi">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Lingua di Risposta Principale</label>
-                        <select id="charLanguage">
-                            <option value="Italian" selected>Italiano (TTS Ottimizzato)</option>
-                            <option value="English">English</option>
-                            <option value="Chinese">Chinese (中文)</option>
-                            <option value="Spanish">Español</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
                         <label>Preset Rapidi</label>
                         <div class="preset-chips">
                             <span class="chip" onclick="applyPreset('socrate')">🏛️ Socrate Filosofo</span>
@@ -567,7 +552,7 @@
                     </div>
 
                     <div class="form-group">
-                        <label>System Prompt Completo (Regole di comportamento)</label>
+                        <label>Personalità (chi è e come risponde; le regole vocali si aggiungono da sole)</label>
                         <textarea id="systemPromptText" spellcheck="false" placeholder="Caricamento prompt in corso..."></textarea>
                     </div>
 
@@ -635,7 +620,7 @@
                     </div>
 
                     <div class="form-group">
-                        <label>Chiave API Gemini (meglio impostarla su Render come GEMINI_API_KEY)</label>
+                        <label>Chiave API Gemini (vale fino al riavvio: quella permanente va su Render come GEMINI_API_KEY)</label>
                         <input type="password" id="sfApiKeyInput" placeholder="AIza...">
                     </div>
 
@@ -660,7 +645,7 @@
 
                     <div class="form-group">
                         <label>Modello Riconoscimento Vocale (ASR)</label>
-                        <input type="text" value="whisper-large-v3-turbo (Groq), lingua: italiano" disabled style="opacity: 0.7;">
+                        <input type="text" value="whisper-large-v3 (Groq), lingua: italiano" disabled style="opacity: 0.7;">
                     </div>
 
                     <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); padding: 1rem; border-radius: 12px; margin-top: 1rem;">
@@ -708,33 +693,33 @@
                 <div class="hardware-key-grid">
                     <div class="key-card">
                         <span class="key-badge">Tasto K2 (EXIO 10)</span>
-                        <div class="key-name">🎙️ Push-to-Talk</div>
-                        <div class="key-desc">Premi e tieni premuto (o fai click) per iniziare subito a parlare con l'assistente senza attendere la wake word.</div>
+                        <div class="key-name">🎙️ Parla / Stop</div>
+                        <div class="key-desc">Un click avvia la conversazione senza wake word; un altro click la ferma.</div>
                     </div>
 
                     <div class="key-card">
                         <span class="key-badge">Tasto K1 (EXIO 9)</span>
                         <div class="key-name">🔊 Volume + (Positivo)</div>
-                        <div class="key-desc">Aumenta il volume dello speaker NS4150B / DAC ES8311 con incrementi del 10%.</div>
+                        <div class="key-desc">Alza il volume del 10%: suona un "pop" al nuovo livello e l'anello di LED mostra il volume per un secondo e mezzo.</div>
                     </div>
 
                     <div class="key-card">
                         <span class="key-badge">Tasto K3 (EXIO 11)</span>
                         <div class="key-name">🔉 Volume - (Negativo)</div>
-                        <div class="key-desc">Diminuisce il volume dello speaker per ascoltare comodamente a basso volume.</div>
+                        <div class="key-desc">Abbassa il volume del 10%, con lo stesso "pop" e la barra sui LED.</div>
                     </div>
 
                     <div class="key-card">
                         <span class="key-badge">Tasto BOOT (GPIO 0)</span>
-                        <div class="key-name">🔄 3 Secondi: Wi-Fi Setup</div>
-                        <div class="key-desc">Tieni premuto il tasto BOOT per 3 secondi per avviare l'Access Point <code>Xiaozhi-XXXX</code> (IP <code>192.168.4.1</code>) e cambiare rete Wi-Fi o server.</div>
+                        <div class="key-name">🔄 Parla / Wi-Fi</div>
+                        <div class="key-desc">Un click fa come K2. Premuto mentre la scheda si accende, apre l'Access Point <code>Xiaozhi-XXXX</code> (IP <code>192.168.4.1</code>) per cambiare rete Wi-Fi.</div>
                     </div>
                 </div>
 
                 <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid var(--border-active); padding: 1.25rem; border-radius: 14px; margin-top: 1rem;">
                     <div style="font-weight: 700; margin-bottom: 0.35rem; color: #a5b4fc;">🗣️ Wake Word Vocale Attiva:</div>
                     <div style="color: var(--text-muted); font-size: 0.9rem; line-height: 1.5;">
-                        Il modello WakeNet integrato nel firmware v2.4.2 risponde alla wake word ufficiale: <strong>"你好小智"</strong> (oppure usa il comodo tasto <strong>K2 Push-to-Talk</strong>).
+                        Il firmware Nexus risponde a <strong>"hey nexus"</strong> (pronuncia inglese). Dopo ogni risposta torna in attesa: per la domanda successiva ripeti la wake word o premi <strong>K2</strong>.
                     </div>
                 </div>
             </div>
@@ -843,17 +828,19 @@ Maximum 2 sentences per response. Answer the core query immediately.`
 
         async function savePrompt() {
             const content = document.getElementById('systemPromptText').value;
-            const lang = document.getElementById('charLanguage').value;
             try {
                 const res = await apiFetch('/api/prompt', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ prompt: content, language: lang })
+                    body: JSON.stringify({ prompt: content })
                 });
-                if (res.ok) {
-                    showToast("Prompt del Personaggio salvato ed applicato all'IA!");
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    showToast(data.error || "Errore durante il salvataggio del prompt", true);
+                } else if (data.persisted) {
+                    showToast("Personalità attiva dalla prossima conversazione e salvata su GitHub.");
                 } else {
-                    showToast("Errore durante il salvataggio del prompt", true);
+                    showToast(data.warning, true);
                 }
             } catch (e) {
                 showToast("Errore di connessione: " + e.message, true);
@@ -936,10 +923,13 @@ Maximum 2 sentences per response. Answer the core query immediately.`
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
-                if (res.ok) {
-                    showToast("Configurazione AI & Voce aggiornata!");
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    showToast(data.error || "Errore nel salvataggio AI", true);
+                } else if (data.persisted) {
+                    showToast("Modello e voce aggiornati e salvati su GitHub.");
                 } else {
-                    showToast("Errore nel salvataggio AI", true);
+                    showToast(data.warning, true);
                 }
             } catch (e) {
                 showToast("Errore: " + e.message, true);
