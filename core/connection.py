@@ -220,6 +220,9 @@ class ConnectionHandler:
             )
 
             self.device_id = self.headers.get("device-id", None)
+            # Carry on the device's chat from its last connection (core/chat_history.py),
+            # before the first message: the component setup below runs in the background
+            restore_dialogue(self.device_id, self.config.get("prompt"), self.dialogue)
 
             # 认证通过,继续处理
             self.websocket = ws
@@ -654,8 +657,6 @@ class ConnectionHandler:
             self._init_prompt_enhancement()
             """注入工具调用few-shot示例（仅function_call模式）"""
             self._inject_tool_call_fewshot()
-            # Carry on the device's chat from its last connection (core/chat_history.py)
-            restore_dialogue(self.device_id, self.config.get("prompt"), self.dialogue)
 
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"实例化组件失败: {e}")
