@@ -13,12 +13,16 @@ selected_module:
   Memory: nomem
   Intent: function_call
 
+VAD:
+  SileroVAD:
+    min_silence_duration_ms: 1000  # il default (200) chiudeva la frase alla prima pausa
+
 ASR:
   GroqASR:
     type: openai
     api_key: ""  # da variabile d'ambiente GROQ_API_KEY
     base_url: https://api.groq.com/openai/v1/audio/transcriptions
-    model_name: whisper-large-v3-turbo
+    model_name: whisper-large-v3  # più preciso di -turbo sull'italiano, poco più lento
     language: it
     output_dir: tmp/
 
