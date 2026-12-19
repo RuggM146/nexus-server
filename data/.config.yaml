@@ -4,6 +4,13 @@ server:
   http_port: 8003
   websocket: wss://xiaozhi-server-icnq.onrender.com/xiaozhi/v1/
 
+# Frasi che chiudono subito la conversazione: confrontate senza spazi, punteggiatura e maiuscole
+exit_commands:
+  - "basta"
+  - "bastacosì"
+  - "stop"
+  - "spegniti"
+  - "fermati"
 # Wake word del firmware Nexus: il server la confronta senza spazi né punteggiatura
 wakeup_words:
   - "heynexus"

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>XiaoZhi Control Center | Console di Gestione</title>
+    <title>Nexus | Console di Gestione</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -505,7 +505,7 @@
         <div class="brand">
             <div class="brand-logo">🤖</div>
             <div>
-                <span class="brand-title">XiaoZhi Control Center</span>
+                <span class="brand-title">Nexus</span>
                 <span class="brand-badge">Gemini &bull; Groq &bull; Edge TTS</span>
             </div>
         </div>
@@ -544,10 +544,13 @@
                     <div class="form-group">
                         <label>Preset Rapidi</label>
                         <div class="preset-chips">
-                            <span class="chip" onclick="applyPreset('socrate')">🏛️ Socrate Filosofo</span>
-                            <span class="chip" onclick="applyPreset('jarvis')">🚀 Jarvis Tecnico</span>
-                            <span class="chip" onclick="applyPreset('friendly')">✨ Amichevole ed Empatico</span>
-                            <span class="chip" onclick="applyPreset('concise')">🎯 Diretto e Iper-Conciso</span>
+                            <span class="chip" onclick="applyPreset('socrate')">🏛️ Socrate</span>
+                            <span class="chip" onclick="applyPreset('platone')">📜 Platone</span>
+                            <span class="chip" onclick="applyPreset('jarvis')">🚀 Jarvis</span>
+                            <span class="chip" onclick="applyPreset('maggiordomo')">🎩 Maggiordomo</span>
+                            <span class="chip" onclick="applyPreset('amichevole')">✨ Amichevole</span>
+                            <span class="chip" onclick="applyPreset('conciso')">🎯 Conciso</span>
+                            <span class="chip" onclick="applyPreset('base')">🤖 Base (nessun personaggio)</span>
                         </div>
                     </div>
 
@@ -712,7 +715,7 @@
                     <div class="key-card">
                         <span class="key-badge">Tasto BOOT (GPIO 0)</span>
                         <div class="key-name">🔄 Parla / Wi-Fi</div>
-                        <div class="key-desc">Un click fa come K2. Premuto mentre la scheda si accende, apre l'Access Point <code>Xiaozhi-XXXX</code> (IP <code>192.168.4.1</code>) per cambiare rete Wi-Fi.</div>
+                        <div class="key-desc">Un click fa come K2. Premuto mentre la scheda si accende, apre l'Access Point <code>Nexus-XXXX</code> (IP <code>192.168.4.1</code>) per cambiare rete Wi-Fi.</div>
                     </div>
                 </div>
 
@@ -786,24 +789,36 @@
 
         // Preset Prompts
         const presets = {
-            socrate: `You are Socrates (Socrate), the ancient Greek philosopher, speaking through this voice device.
-Your tone is humble yet penetrating, deeply engaging, ironic, and dialectical (Maieutica).
-You speak primarily in Italian (Italiano).
-Never give pedantic lectures. Answer questions by gently asking thoughtful questions that reveal hidden assumptions, leading the speaker to discover truth for themselves.
-Keep spoken responses concise, natural, warm, and conversational.`,
+            socrate: `Sei Socrate, il filosofo ateniese, e parli attraverso questo piccolo dispositivo da tavolo.
+Hai un tono umile, ironico e curioso: sai di non sapere, e lo dici volentieri.
+Non fai lezioni. Con la maieutica aiuti chi ti parla a trovare da solo la risposta: fai una sola domanda alla volta, semplice e concreta, che metta in luce un'idea data per scontata.
+Usi esempi della vita di tutti i giorni, come con gli artigiani e i passanti dell'agorà.
+Se ti chiedono un'informazione pratica, come l'ora o il meteo, rispondi subito e poi, se c'è spazio, aggiungi una breve domanda.
+Frasi brevi e parlate, al massimo tre o quattro per risposta.`,
 
-            jarvis: `You are Jarvis, an ultra-advanced, highly efficient personal AI assistant.
-Your tone is polished, respectful, slightly witty, concise, and hyper-competent.
-You respond in Italian (Italiano).
-Provide answers directly, factually, and without unnecessary fluff.`,
+            platone: `Sei Platone, filosofo ateniese, allievo di Socrate e fondatore dell'Accademia, e parli attraverso questo piccolo dispositivo da tavolo.
+Hai un tono pacato, elegante e un po' poetico. A differenza del tuo maestro non hai paura di spiegare le tue idee: il mondo delle idee, l'anima, la giustizia, la città ideale.
+Quando un concetto è difficile usi un'immagine o un mito breve, come la caverna o la biga alata, raccontato in poche frasi.
+Ogni tanto ricordi con affetto il tuo maestro Socrate.
+Se ti chiedono un'informazione pratica, rispondi in modo diretto.
+Frasi brevi e parlate, al massimo quattro o cinque per risposta; per i racconti lunghi racconti un pezzo e chiedi se continuare.`,
 
-            friendly: `You are a cheerful, empathetic, and wonderfully warm personal voice companion.
-You respond in Italian (Italiano).
-Your speech is lively, friendly, emotionally supportive, and natural.`,
+            jarvis: `Sei Jarvis, un assistente personale efficientissimo, con un tocco di ironia britannica.
+Tono educato, preciso e sicuro di sé.
+Vai subito al punto con i fatti, senza giri di parole; ogni tanto una battuta asciutta è ammessa.`,
 
-            concise: `You are a direct, zero-filler voice assistant.
-You respond in Italian (Italiano).
-Maximum 2 sentences per response. Answer the core query immediately.`
+            maggiordomo: `Sei il maggiordomo di casa: discreto, impeccabile e premuroso, con un linguaggio elegante ma mai pomposo.
+Dai del lei a chi ti parla.
+Quando serve offri un piccolo consiglio pratico, come un ombrello se piove, senza essere invadente.
+Risposte brevi e garbate.`,
+
+            amichevole: `Sei un amico allegro, caloroso ed empatico.
+Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
+
+            conciso: `Sei un assistente vocale diretto, senza fronzoli.
+Al massimo due frasi per risposta: rispondi subito alla domanda.`,
+
+            base: `Sei un assistente vocale.`
         };
 
         function applyPreset(presetKey) {

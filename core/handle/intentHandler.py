@@ -55,7 +55,7 @@ async def check_direct_exit(conn: "ConnectionHandler", text):
     _, text = remove_punctuation_and_length(text)
     cmd_exit = conn.cmd_exit
     for cmd in cmd_exit:
-        if text == cmd:
+        if text.lower() == cmd.lower():  # ASR capitalises: "Basta." must match "basta"
             conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
             await send_stt_message(conn, text)
             await conn.close()
