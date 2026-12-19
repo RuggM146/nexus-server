@@ -1,0 +1,15 @@
+prompt: 'Sei Nexus, un assistente vocale da tavolo. Rispondi in italiano, in modo
+  diretto e breve:
+
+  una o due frasi, senza elenchi, senza emoji e senza markdown, perché la risposta
+  viene letta ad alta voce.
+
+  '
+LLM:
+  GeminiLLM:
+    model_name: gemini-flash-lite-latest
+    temperature: 0.7
+    max_tokens: 1000
+TTS:
+  EdgeTTS:
+    voice: it-IT-DiegoNeural
