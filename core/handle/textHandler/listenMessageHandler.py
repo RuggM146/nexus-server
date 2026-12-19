@@ -100,8 +100,8 @@ class ListenTextMessageHandler(TextMessageHandler):
 
                 if is_wakeup_words and not enable_greeting:
                     # 如果是唤醒词，且关闭了唤醒词回复，就不用回答
-                    await send_stt_message(conn, original_text)
-                    await send_tts_message(conn, "stop", None)
+                    # Nexus: send nothing. A tts start/stop pair would move the device
+                    # to speaking and then, with single-shot mode on, back to idle.
                     conn.client_is_speaking = False
                 elif is_wakeup_words:
                     conn.just_woken_up = True
