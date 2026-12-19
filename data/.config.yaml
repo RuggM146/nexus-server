@@ -4,6 +4,14 @@ server:
   http_port: 8003
   websocket: wss://xiaozhi-server-icnq.onrender.com/xiaozhi/v1/
 
+# Wake word del firmware Nexus: il server la confronta senza spazi né punteggiatura
+wakeup_words:
+  - "heynexus"
+# Dopo la wake word niente saluto: la scheda deve restare in ascolto della domanda
+enable_greeting: false
+# La risposta in cache è un audio cinese
+enable_wakeup_words_response_cache: false
+
 selected_module:
   VAD: SileroVAD
   ASR: GroqASR
