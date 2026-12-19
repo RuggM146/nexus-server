@@ -222,7 +222,8 @@ class ConnectionHandler:
             self.device_id = self.headers.get("device-id", None)
             # Carry on the device's chat from its last connection (core/chat_history.py),
             # before the first message: the component setup below runs in the background
-            restore_dialogue(self.device_id, self.config.get("prompt"), self.dialogue)
+            restored = restore_dialogue(self.device_id, self.config.get("prompt"), self.dialogue)
+            self.logger.bind(tag=TAG).info(f"Chat restored for {self.device_id}: {restored} messages")
 
             # 认证通过,继续处理
             self.websocket = ws
@@ -1548,7 +1549,8 @@ class ConnectionHandler:
     async def close(self, ws=None):
         """资源清理方法"""
         try:
-            save_dialogue(self.device_id, self.config.get("prompt"), self.dialogue)
+            saved = save_dialogue(self.device_id, self.config.get("prompt"), self.dialogue)
+            self.logger.bind(tag=TAG).info(f"Chat saved for {self.device_id}: {saved} messages")
             # 清理 VAD 连接资源
             if (
                     hasattr(self, "vad")
