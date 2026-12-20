@@ -18,10 +18,10 @@ TTS:
   EdgeTTS:
     voice: it-IT-DiegoNeural
 nexus_device:
-  wake_word: ei nexus
-  wake_threshold: 6
+  wake_word: nexus
+  wake_threshold: 1
 wakeup_words:
-- einexus
+- nexus
 plugins:
   get_weather:
     default_location: Roma
