@@ -1187,7 +1187,8 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
                 box.replaceChildren();
                 for (const tool of (await res.json()).tools) {
                     const row = document.createElement('label');
-                    row.style.cssText = 'display: flex; gap: 0.75rem; align-items: flex-start; cursor: pointer;';
+                    // Undo the page-wide label style (space-between, bold, muted) for these rows
+                    row.style.cssText = 'display: flex; gap: 0.75rem; align-items: flex-start; justify-content: flex-start; cursor: pointer; font-weight: 400; color: inherit; font-size: 0.95rem;';
                     const box_ = document.createElement('input');
                     box_.type = 'checkbox';
                     box_.value = tool.id;
