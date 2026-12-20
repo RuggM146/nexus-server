@@ -19,7 +19,7 @@ TTS:
     voice: it-IT-DiegoNeural
 nexus_device:
   wake_word: ei nexus
-  wake_threshold: 6
+  wake_threshold: 1
 wakeup_words:
 - einexus
 plugins:
