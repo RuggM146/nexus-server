@@ -24,12 +24,11 @@ wakeup_words:
 plugins:
   get_weather:
     default_location: "Roma"
-# Strumenti che l'assistente può usare (la lista sostituisce quella di config.yaml)
+# Strumenti che l'assistente può usare (la lista sostituisce quella di config.yaml).
+# Tolti: web_search (servizio cinese, senza chiave) e change_role (personaggi cinesi).
 Intent:
   function_call:
     functions:
-      - change_role
-      - web_search
       - get_weather
       - play_music
       - nuova_conversazione

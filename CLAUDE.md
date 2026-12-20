@@ -18,7 +18,7 @@ Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (E
   2. copia `build/xiaozhi.bin` in `data/bin/esp32-s3-audio-board_<versione>.bin`, cancellando il precedente;
   3. fai commit e push. Entro 10 minuti la scheda, se è ferma, lo scarica da `server.vision_explain` e si riavvia.
 - Chat: `core/chat_history.py` tiene la conversazione di ogni scheda tra una connessione e l'altra, finché non passa un'ora di silenzio, cambia la personalità o l'utente dice «nuova conversazione» (strumento `nuova_conversazione`). Le chat chiuse vanno nell'archivio (`/api/chats`, tab Chat della console, scaricabile). Tutto solo in memoria: si perde a ogni deploy, e ogni salvataggio dalla console fa un deploy.
-- Strumenti (lista in `data/.config.yaml`, sostituisce quella di `config.yaml`): `get_weather` (Open-Meteo, senza chiave; città dal pannello = `plugins.get_weather.default_location`, usata anche come posizione nel prompt), `web_search`, `play_music` (file in `music/`), `change_role`, `nuova_conversazione`.
+- Strumenti (lista in `data/.config.yaml`, sostituisce quella di `config.yaml`): `get_weather` (Open-Meteo, senza chiave; città dal pannello = `plugins.get_weather.default_location`, usata anche come posizione nel prompt), `play_music` (file in `music/`), `nuova_conversazione`. Tolti `web_search` (Metaso, cinese, senza chiave) e `change_role` (personaggi cinesi). Nessun server MCP attivo: `mcp_server_settings.json` è solo l'esempio di upstream.
 - `/api/*` richiede l'header `X-Admin-Token` = `WEB_ADMIN_TOKEN`; senza token risponde solo da localhost. Le chiavi in `GET /api/config` restano mascherate.
 - Test: `python -m pytest tests/test_web_console.py -q` (stub dei moduli pesanti, servono solo aiohttp, PyYAML, pytest).
 
