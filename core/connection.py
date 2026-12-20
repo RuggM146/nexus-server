@@ -1443,6 +1443,8 @@ class ConnectionHandler:
                     },
                     "type": "function",
                     "index": idx,
+                    **({"extra_content": tool_call_data["extra_content"]}
+                       if tool_call_data.get("extra_content") else {}),
                 }
                 for idx, (_, tool_call_data) in enumerate(record_tools)
             ]
@@ -1486,6 +1488,8 @@ class ConnectionHandler:
                     },
                     "type": "function",
                     "index": idx,
+                    **({"extra_content": tool_call_data["extra_content"]}
+                       if tool_call_data.get("extra_content") else {}),
                 }
                 for idx, (_, tool_call_data) in enumerate(need_llm_tools)
             ]
@@ -1858,3 +1862,7 @@ class ConnectionHandler:
                 tool_calls_list[tool_index]["name"] = tool_call.function.name
             if tool_call.function.arguments:
                 tool_calls_list[tool_index]["arguments"] += tool_call.function.arguments
+            # Gemini signs its tool calls and refuses the follow-up request without the signature
+            extra = getattr(tool_call, "extra_content", None)
+            if extra:
+                tool_calls_list[tool_index]["extra_content"] = extra
