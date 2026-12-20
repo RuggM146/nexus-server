@@ -4,31 +4,38 @@ from core import chat_history
 from core.utils.dialogue import Dialogue, Message
 
 
-def _old_chat():
-    d = Dialogue()
-    d.dialogue += [
-        Message(role="system", content="prompt"),
-        Message(role="user", content="esempio", is_temporary=True),
-        Message(role="user", content="Chi sei?"),
-        Message(role="assistant", content="Sono Socrate."),
-    ]
-    return d
+def _talk(dialogue, *texts):
+    dialogue.dialogue += [Message(role="system", content="prompt"),
+                          Message(role="user", content="esempio", is_temporary=True)]
+    dialogue.dialogue += [Message(role="user" if i % 2 == 0 else "assistant", content=t)
+                          for i, t in enumerate(texts)]
+
+
+def _contents(dialogue):
+    return [m.content for m in dialogue.dialogue]
 
 
 def test_chat_carries_on_until_an_hour_of_silence(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(chat_history.time, "time", lambda: now[0])
-    chat_history.save_dialogue("dev", "Sei Socrate.", _old_chat())
+    monkeypatch.setattr(chat_history, "_chats", {})
 
-    same = Dialogue()
-    chat_history.restore_dialogue("dev", "Sei Socrate.", same)
-    assert [m.content for m in same.dialogue] == ["Chi sei?", "Sono Socrate."]
+    first = Dialogue()
+    assert chat_history.restore_dialogue("dev", "Sei Socrate.", first) == 0
+    _talk(first, "Chi sei?", "Sono Socrate.")
 
-    other_persona = Dialogue()
-    chat_history.restore_dialogue("dev", "Sei Platone.", other_persona)
-    assert other_persona.dialogue == []
+    # Reconnection before the server noticed the old connection closed
+    second = Dialogue()
+    chat_history.restore_dialogue("dev", "Sei Socrate.", second)
+    assert _contents(second) == ["Chi sei?", "Sono Socrate."]
+    chat_history.save_dialogue("dev", "Sei Socrate.", first)  # late close: must not take over
 
+    third = Dialogue()
+    chat_history.restore_dialogue("dev", "Sei Platone.", third)
+    assert third.dialogue == []  # new personality, new chat
+
+    chat_history.save_dialogue("dev", "Sei Platone.", third)
     now[0] += chat_history.CHAT_IDLE_RESET_S
-    too_late = Dialogue()
-    chat_history.restore_dialogue("dev", "Sei Socrate.", too_late)
-    assert too_late.dialogue == []
+    fourth = Dialogue()
+    chat_history.restore_dialogue("dev", "Sei Platone.", fourth)
+    assert fourth.dialogue == []
