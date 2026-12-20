@@ -40,6 +40,7 @@ Intent:
       - get_weather
       - play_radio
       - get_news
+      - web_search  # serve TAVILY_API_KEY su Render
       - nuova_conversazione
 # Dopo la wake word niente saluto: la scheda deve restare in ascolto della domanda
 enable_greeting: false
