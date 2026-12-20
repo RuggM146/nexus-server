@@ -18,7 +18,7 @@ from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.utils.output_counter import add_device_output
 from core.handle.reportHandle import enqueue_tts_report
 from core.handle.sendAudioHandle import sendAudioMessage
-from core.utils.util import audio_bytes_to_data_stream, audio_to_data_stream
+from core.utils.util import audio_bytes_to_data_stream, audio_to_data_stream, stream_url_to_opus
 from core.providers.tts.dto.dto import (
     TTSMessageDTO,
     SentenceType,
@@ -392,7 +392,11 @@ class TTSProviderBase(ABC):
                 elif ContentType.FILE == message.content_type:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     tts_file = message.content_file
-                    if tts_file and os.path.exists(tts_file):
+                    if tts_file and tts_file.startswith(("http://", "https://")):
+                        # Internet radio (plugins_func/functions/play_radio.py)
+                        stream_url_to_opus(self.conn, tts_file, message.sentence_id,
+                                           self.opus_encoder, self.handle_opus, self.conn.sample_rate)
+                    elif tts_file and os.path.exists(tts_file):
                         self._process_audio_file_stream(
                             tts_file, callback=self.handle_opus
                         )

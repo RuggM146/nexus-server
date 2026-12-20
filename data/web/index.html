@@ -525,7 +525,7 @@
         <nav class="nav-tabs">
             <button class="nav-tab active" onclick="switchTab('tab-persona')">🎭 Personaggio &amp; Prompt</button>
             <button class="nav-tab" onclick="switchTab('tab-ai')">⚡ Modelli AI &amp; Voce</button>
-            <button class="nav-tab" onclick="switchTab('tab-mcp')">🔌 Strumenti MCP</button>
+            <button class="nav-tab" onclick="switchTab('tab-mcp')">🧩 Strumenti</button>
             <button class="nav-tab" onclick="switchTab('tab-hardware')">📟 Mappa Tasti &amp; Wake Word</button>
             <button class="nav-tab" onclick="switchTab('tab-chat')">💬 Chat &amp; Log dal Vivo</button>
         </nav>
@@ -666,8 +666,19 @@
             <div class="card">
                 <div class="card-header">
                     <div>
-                        <div class="card-title">🔌 Model Context Protocol (MCP)</div>
-                        <div class="card-subtitle">Collega server di strumenti esterni per dare all'IA capacità di ricerca, domotica e comandi.</div>
+                        <div class="card-title">🧩 Catalogo Strumenti</div>
+                        <div class="card-subtitle">Scegli cosa sa fare l'assistente. Vale dalla prossima conversazione.</div>
+                    </div>
+                    <button class="btn btn-primary" onclick="saveTools()">💾 Salva Strumenti</button>
+                </div>
+                <div id="toolCatalog" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+            </div>
+
+            <div class="card" style="margin-top: 1.5rem;">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title">🔌 Avanzato: server MCP esterni</div>
+                        <div class="card-subtitle">Per chi sa cosa sta facendo: server di strumenti esterni (Model Context Protocol). Oggi nessuno è attivo, il testo qui sotto è solo un esempio.</div>
                     </div>
                     <button class="btn btn-secondary" onclick="loadMCPConfig()">🔄 Ricarica MCP</button>
                 </div>
@@ -1146,6 +1157,49 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
             }
         }
 
+        // ---- Tool catalog
+        async function loadTools() {
+            try {
+                const res = await apiFetch('/api/tools');
+                if (!res.ok) return;
+                const box = document.getElementById('toolCatalog');
+                box.replaceChildren();
+                for (const tool of (await res.json()).tools) {
+                    const row = document.createElement('label');
+                    row.style.cssText = 'display: flex; gap: 0.75rem; align-items: flex-start; cursor: pointer;';
+                    const box_ = document.createElement('input');
+                    box_.type = 'checkbox';
+                    box_.value = tool.id;
+                    box_.checked = tool.enabled;
+                    box_.style.cssText = 'width: auto; margin-top: 0.3rem;';
+                    const text = document.createElement('div');
+                    const name = document.createElement('strong');
+                    name.textContent = tool.name;
+                    const description = document.createElement('div');
+                    description.style.cssText = 'color: var(--text-muted); font-size: 0.85rem;';
+                    description.textContent = tool.description +
+                        (tool.available ? '' : ` Serve la chiave ${tool.needs} su Render (Environment).`);
+                    text.append(name, description);
+                    row.append(box_, text);
+                    box.appendChild(row);
+                }
+            } catch (e) {
+                console.error("Errore caricamento strumenti:", e);
+            }
+        }
+
+        async function saveTools() {
+            try {
+                const enabled = [...document.querySelectorAll('#toolCatalog input:checked')].map(c => c.value);
+                const [res, data] = await postJson('/api/tools', { enabled });
+                if (!res.ok) showToast(data.error || "Errore nel salvataggio", true);
+                else if (data.persisted) showToast("Strumenti salvati: valgono dalla prossima conversazione.");
+                else showToast(data.warning, true);
+            } catch (e) {
+                showToast("Errore: " + e.message, true);
+            }
+        }
+
         // Load / Save MCP
         async function loadMCPConfig() {
             try {
@@ -1242,6 +1296,7 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
             loadPrompt();
             loadAIConfig();
             loadMCPConfig();
+            loadTools();
             loadDeviceSettings();
             setInterval(refreshChatHistory, 3000);
         });

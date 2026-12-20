@@ -18,12 +18,18 @@ Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (E
   2. copia `build/xiaozhi.bin` in `data/bin/esp32-s3-audio-board_<versione>.bin`, cancellando il precedente;
   3. fai commit e push. Entro 10 minuti la scheda, se è ferma, lo scarica da `server.vision_explain` e si riavvia.
 - Chat: `core/chat_history.py` tiene la conversazione di ogni scheda tra una connessione e l'altra, finché non passa un'ora di silenzio, cambia la personalità o l'utente dice «nuova conversazione» (strumento `nuova_conversazione`). Le chat chiuse vanno nell'archivio (`/api/chats`, tab Chat della console, scaricabile). Tutto solo in memoria: si perde a ogni deploy, e ogni salvataggio dalla console fa un deploy.
-- Strumenti (lista in `data/.config.yaml`, sostituisce quella di `config.yaml`): `get_weather` (Open-Meteo, senza chiave; città dal pannello = `plugins.get_weather.default_location`, usata anche come posizione nel prompt), `play_music` (file in `music/`), `nuova_conversazione`. Tolti `web_search` (Metaso, cinese, senza chiave) e `change_role` (personaggi cinesi). Nessun server MCP attivo: `mcp_server_settings.json` è solo l'esempio di upstream.
+- Strumenti: catalogo nel pannello (tab Strumenti, `TOOL_CATALOG` in `core/console_settings.py`, `/api/tools`), che scrive `Intent.function_call.functions` in `console.yaml`; i default sono in `data/.config.yaml`.
+  - `get_weather`: Open-Meteo, senza chiave; città dal pannello = `plugins.get_weather.default_location`, usata anche come posizione nel prompt.
+  - `play_radio`: Radio Browser, senza chiave. Il plugin mette l'URL del flusso come "file" nella coda TTS; `stream_url_to_opus` (`core/utils/util.py`, ffmpeg `-re`) lo suona finché arriva un'interruzione, una nuova risposta o passano 2 ore. Sulla scheda la wake word non si sente mentre parla (niente AEC): si ferma con K2.
+  - `get_news`: feed RSS dell'ANSA.
+  - `web_search`: Tavily, attivo solo con `TAVILY_API_KEY` su Render.
+  - `nuova_conversazione`; `play_music` (file in `music/`, spento di default).
+  - Tolto `change_role` (personaggi cinesi). Nessun server MCP esterno attivo: `mcp_server_settings.json` è solo l'esempio di upstream.
 - `/api/*` richiede l'header `X-Admin-Token` = `WEB_ADMIN_TOKEN`; senza token risponde solo da localhost. Le chiavi in `GET /api/config` restano mascherate.
-- Test: `python -m pytest tests/test_web_console.py -q` (stub dei moduli pesanti, servono solo aiohttp, PyYAML, pytest).
+- Test: `python -m pytest tests/test_web_console.py tests/test_chat_memory.py tests/test_tools.py -q` (stub dei moduli pesanti, servono solo aiohttp, PyYAML, pytest).
 
 ## Segreti
-- Mai chiavi API nei file del repository (è pubblico): solo variabili d'ambiente (`GEMINI_API_KEY`, `GROQ_API_KEY`, `WEB_ADMIN_TOKEN`, `GITHUB_TOKEN` fine-grained con solo Contents read/write su questo repository).
+- Mai chiavi API nei file del repository (è pubblico): solo variabili d'ambiente (`GEMINI_API_KEY`, `GROQ_API_KEY`, `TAVILY_API_KEY` facoltativa, `WEB_ADMIN_TOKEN`, `GITHUB_TOKEN` fine-grained con solo Contents read/write su questo repository), lette in `core/web_security.py` (`ENV_SECRET_PATHS`).
 - L'hook `.claude/hooks/no_secrets.py` blocca le scritture che contengono chiavi `sk-`, `gsk_` o `AIza`.
 
 ## Hardware (per il firmware)

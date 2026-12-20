@@ -24,13 +24,22 @@ wakeup_words:
 plugins:
   get_weather:
     default_location: "Roma"
-# Strumenti che l'assistente può usare (la lista sostituisce quella di config.yaml).
-# Tolti: web_search (servizio cinese, senza chiave) e change_role (personaggi cinesi).
+  play_radio:
+    default_station: "RTL 102.5"  # per «accendi la radio» senza nome
+  web_search:
+    provider: "tavily"
+    api_key: ""  # da variabile d'ambiente TAVILY_API_KEY
+    max_results: 3
+    description: "Ricerca sul web: usala quando l'utente chiede di cercare su internet o fatti recenti che non conosci."
+# Strumenti che l'assistente può usare (la lista sostituisce quella di config.yaml); il
+# catalogo del pannello li accende e spegne (core/console_settings.py, TOOL_CATALOG).
+# Tolto change_role: personaggi cinesi.
 Intent:
   function_call:
     functions:
       - get_weather
-      - play_music
+      - play_radio
+      - get_news
       - nuova_conversazione
 # Dopo la wake word niente saluto: la scheda deve restare in ascolto della domanda
 enable_greeting: false

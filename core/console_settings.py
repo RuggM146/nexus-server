@@ -38,10 +38,54 @@ def extract_settings(config: dict) -> dict:
     if "nexus_device" in config:
         settings["nexus_device"] = config["nexus_device"]
         settings["wakeup_words"] = config.get("wakeup_words", [])
+    intent = config.get("selected_module", {}).get("Intent")
+    functions = config.get("Intent", {}).get(intent, {}).get("functions")
+    if functions is not None:
+        settings["Intent"] = {intent: {"functions": functions}}
     city = config.get("plugins", {}).get("get_weather", {}).get("default_location")
     if city:
         settings["plugins"] = {"get_weather": {"default_location": city}}
     return settings
+
+
+# ---- Tool catalog: what the assistant can do, switched on and off from the console
+
+TOOL_CATALOG = [
+    {"id": "get_weather", "name": "Meteo",
+     "description": "«Che tempo fa domani?» Oggi e i prossimi 7 giorni, per la città della scheda o qualsiasi altra (Open-Meteo)."},
+    {"id": "play_radio", "name": "Radio",
+     "description": "«Metti Radio Deejay», «accendi la radio». Le radio italiane e del mondo (Radio Browser). Si ferma con il tasto centrale K2."},
+    {"id": "get_news", "name": "Notizie",
+     "description": "«Che notizie ci sono?», «novità dello sport». Le ultime dell'ANSA: principali, mondo, politica, economia, cronaca, sport, tecnologia, cultura."},
+    {"id": "web_search", "name": "Ricerca sul web", "needs": "TAVILY_API_KEY",
+     "description": "«Cerca su internet…». Risultati recenti dal web (Tavily, 1000 ricerche gratis al mese)."},
+    {"id": "nuova_conversazione", "name": "Nuova conversazione",
+     "description": "«Nuova conversazione», «ricominciamo». Archivia la chat e riparte da zero."},
+    {"id": "play_music", "name": "Musica dal server",
+     "description": "«Metti una canzone». I file della cartella music del server: oggi solo tre brani cinesi di esempio."},
+]
+
+
+def _functions(config: dict) -> list:
+    intent = config.get("selected_module", {}).get("Intent")
+    return config.setdefault("Intent", {}).setdefault(intent, {}).setdefault("functions", [])
+
+
+def tool_catalog(config: dict) -> list:
+    enabled = set(_functions(config))
+    return [{**tool, "enabled": tool["id"] in enabled,
+             "available": not tool.get("needs") or bool(os.environ.get(tool["needs"]))}
+            for tool in TOOL_CATALOG]
+
+
+def set_enabled_tools(config: dict, tool_ids) -> str | None:
+    """Turns on exactly these catalog tools; tools outside the catalog stay as they are."""
+    catalog = [tool["id"] for tool in TOOL_CATALOG]
+    if not isinstance(tool_ids, list) or not all(t in catalog for t in tool_ids):
+        return "Strumento sconosciuto."
+    functions = _functions(config)
+    functions[:] = [f for f in functions if f not in catalog] + [t for t in catalog if t in tool_ids]
+    return None
 
 
 # ---- Board settings, delivered with the board's next version check (core/api/ota_handler.py)

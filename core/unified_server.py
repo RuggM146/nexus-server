@@ -280,6 +280,22 @@ class UnifiedServer:
             result = await self._persist_settings()
         return web.json_response(result)
 
+    async def handle_get_tools(self, request: web.Request) -> web.Response:
+        return web.json_response({"tools": console_settings.tool_catalog(self.config)})
+
+    async def handle_post_tools(self, request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"success": False, "error": "JSON atteso"}, status=400)
+        async with self.config_lock:
+            error = console_settings.set_enabled_tools(
+                self.config, data.get("enabled") if isinstance(data, dict) else None)
+            if error:
+                return web.json_response({"success": False, "error": error}, status=400)
+            result = await self._persist_settings()
+        return web.json_response(result)
+
     async def handle_get_chats(self, request: web.Request) -> web.Response:
         return web.json_response({"chats": list_chats()})
 
@@ -439,6 +455,8 @@ class UnifiedServer:
         app.router.add_post("/api/device/wifi", self.handle_post_device_wifi)
         app.router.add_post("/api/device/city", self.handle_post_city)
         app.router.add_get("/api/chats", self.handle_get_chats)
+        app.router.add_get("/api/tools", self.handle_get_tools)
+        app.router.add_post("/api/tools", self.handle_post_tools)
         app.router.add_get("/api/mcp", self.handle_get_mcp)
         app.router.add_post("/api/mcp", self.handle_post_mcp)
         app.router.add_get("/api/status", self.handle_get_status)

@@ -400,6 +400,30 @@ def audio_bytes_to_data_stream(
         pcm_to_data_stream(raw_data, is_opus, callback, sample_rate, opus_encoder)
 
 
+RADIO_MAX_S = 2 * 60 * 60  # a forgotten radio stops by itself after two hours
+
+
+def stream_url_to_opus(conn, url, sentence_id, opus_encoder, callback, sample_rate=16000):
+    """Plays live audio (internet radio) until the user interrupts, a new reply starts,
+    the connection closes or the stream ends. -re keeps ffmpeg at the stream's own pace."""
+    frame_bytes = int(sample_rate * 60 / 1000) * 2  # 60 ms of 16-bit mono, as pcm_to_data_stream
+    with _ffmpeg_path_override():
+        proc = subprocess.Popen(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-rw_timeout", "10000000", "-re",
+             "-i", url, "-t", str(RADIO_MAX_S), "-f", "s16le", "-ac", "1", "-ar", str(sample_rate), "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+    try:
+        while not (conn.client_abort or conn.stop_event.is_set() or conn.sentence_id != sentence_id):
+            chunk = proc.stdout.read(frame_bytes)
+            if len(chunk) < frame_bytes:
+                break  # stream over or unreachable (-rw_timeout: 10 s without data)
+            opus_encoder.encode_pcm_to_opus_stream(chunk, end_of_stream=False, callback=callback)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def pcm_to_data_stream(raw_data, is_opus=True, callback: Callable[[Any], Any] = None, sample_rate=16000, opus_encoder=None):
     """
     将PCM数据流式编码为Opus或直接输出PCM

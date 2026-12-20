@@ -394,3 +394,30 @@ def test_italian_wake_word_phonemes():
     assert italian_phonemes("ehi socrate") == "fm SbKRnTf"
     assert italian_phonemes("ciao maggiordomo") == "pnb MnqbRDbMb"  # silent i, double g
     assert italian_phonemes("gnocchi figlio quadro") == "NYbKm FmLYb KWnDRb"
+
+
+def test_tool_catalog(unified, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    server = make_server(unified, None, {
+        "selected_module": {"Intent": "function_call"},
+        "Intent": {"function_call": {"functions": ["get_weather", "hass_state"]}},
+    })
+
+    async def run():
+        client = await _client(server)
+        try:
+            tools = {t["id"]: t for t in (await (await client.get("/api/tools", headers=TOKEN)).json())["tools"]}
+            assert tools["get_weather"]["enabled"] and not tools["play_radio"]["enabled"]
+            assert not tools["web_search"]["available"]  # no TAVILY_API_KEY
+            res = await client.post("/api/tools", json={"enabled": ["play_radio", "rm -rf"]}, headers=TOKEN)
+            assert res.status == 400
+            res = await client.post("/api/tools", json={"enabled": ["get_news", "play_radio"]}, headers=TOKEN)
+            assert res.status == 200
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    # Outside the catalog stays; catalog tools in catalog order
+    assert server.config["Intent"]["function_call"]["functions"] == ["hass_state", "play_radio", "get_news"]
+    assert "play_radio" in (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")

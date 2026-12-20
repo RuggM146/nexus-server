@@ -42,6 +42,7 @@ SECRET_KEY_NAMES = {
 ENV_SECRET_PATHS: Dict[str, List[Tuple[str, ...]]] = {
     "GEMINI_API_KEY": [("LLM", "GeminiLLM", "api_key")],
     "GROQ_API_KEY": [("ASR", "GroqASR", "api_key")],
+    "TAVILY_API_KEY": [("plugins", "web_search", "api_key")],
 }
 
 
