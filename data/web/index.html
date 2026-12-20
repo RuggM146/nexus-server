@@ -736,7 +736,7 @@
                         </div>
                     </div>
                     <div class="form-group">
-                        <label>Parole (inglesi, solo lettere: il modello della scheda le pronuncia all'inglese)</label>
+                        <label>Parole senza accenti, per esempio «ehi socrate»: la scheda le riconosce dette all'italiana e all'inglese</label>
                         <input type="text" id="wakeWordInput" placeholder="hey nexus">
                     </div>
                     <div class="form-group">
@@ -770,6 +770,20 @@
                     <div id="wifiStatus" style="color: var(--text-muted); font-size: 0.85rem; margin-top: 0.75rem;"></div>
                 </div>
             </div>
+
+            <div class="card" style="margin-top: 1.5rem;">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title">📍 Città</div>
+                        <div class="card-subtitle">Dove si trova la scheda: l'assistente la usa per il meteo («che tempo fa?») e la conosce già quando gli parli.</div>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Nome della città</label>
+                    <input type="text" id="cityInput" placeholder="Roma">
+                </div>
+                <button class="btn btn-primary" onclick="saveCity()">💾 Salva Città</button>
+            </div>
         </div>
 
         <!-- TAB 5: CHAT & LOG DAL VIVO -->
@@ -799,6 +813,20 @@
                     </div>
                 </div>
             </div>
+
+            <div class="card" style="margin-top: 1.5rem;">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title">🗂️ Conversazioni della scheda</div>
+                        <div class="card-subtitle">Una conversazione si chiude dopo un'ora di silenzio, cambiando personalità o dicendo «nuova conversazione». Restano qui fino al prossimo riavvio del server: scaricale per tenerle.</div>
+                    </div>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <button class="btn btn-secondary" onclick="loadChats()">🔄 Aggiorna</button>
+                        <button class="btn btn-primary" onclick="downloadChats()">⬇️ Scarica</button>
+                    </div>
+                </div>
+                <div id="chatArchive" style="display: flex; flex-direction: column; gap: 0.5rem;"></div>
+            </div>
         </div>
 
     </div>
@@ -819,6 +847,7 @@
 
             if(tabId === 'tab-chat') {
                 refreshChatHistory();
+                loadChats();
             }
         }
 
@@ -1003,6 +1032,7 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
                 if (!res.ok) return;
                 const d = await res.json();
                 if (d.wake_word) document.getElementById('wakeWordInput').value = d.wake_word;
+                if (d.city) document.getElementById('cityInput').value = d.city;
                 if (d.wake_threshold) {
                     document.getElementById('wakeThresholdSlider').value = d.wake_threshold;
                     document.getElementById('wakeThresholdDisplay').textContent = d.wake_threshold;
@@ -1041,6 +1071,61 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
             } catch (e) {
                 showToast("Errore: " + e.message, true);
             }
+        }
+
+        async function saveCity() {
+            try {
+                const [res, data] = await postJson('/api/device/city', { city: document.getElementById('cityInput').value });
+                if (!res.ok) showToast(data.error || "Errore nel salvataggio", true);
+                else if (data.persisted) showToast("Città salvata: vale dalla prossima conversazione.");
+                else showToast(data.warning, true);
+            } catch (e) {
+                showToast("Errore: " + e.message, true);
+            }
+        }
+
+        // ---- Saved conversations (memory only on the server)
+        let savedChats = [];
+        function chatTitle(c) {
+            const when = c.ended ? `finita il ${c.ended}` : 'in corso';
+            return `${when} · ${c.messages.length} messaggi · ${c.persona.split('.')[0]}`;
+        }
+        async function loadChats() {
+            try {
+                const res = await apiFetch('/api/chats');
+                if (!res.ok) return;
+                savedChats = (await res.json()).chats;
+                const box = document.getElementById('chatArchive');
+                box.replaceChildren();
+                if (!savedChats.length) {
+                    box.textContent = 'Nessuna conversazione dal riavvio del server.';
+                    return;
+                }
+                for (const c of savedChats) {
+                    const item = document.createElement('details');
+                    const summary = document.createElement('summary');
+                    summary.textContent = chatTitle(c);
+                    summary.style.cursor = 'pointer';
+                    item.appendChild(summary);
+                    for (const m of c.messages) {
+                        const line = document.createElement('div');
+                        line.style.margin = '0.35rem 0 0 1rem';
+                        line.textContent = (m.role === 'user' ? '🧑 ' : '🤖 ') + m.content;
+                        item.appendChild(line);
+                    }
+                    box.appendChild(item);
+                }
+            } catch (e) {
+                console.error("Errore caricamento conversazioni:", e);
+            }
+        }
+        function downloadChats() {
+            const text = savedChats.map(c => `=== ${chatTitle(c)}\n` +
+                c.messages.map(m => (m.role === 'user' ? 'Tu: ' : 'Nexus: ') + m.content).join('\n')).join('\n\n');
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([text || 'Nessuna conversazione'], { type: 'text/plain' }));
+            link.download = `nexus-conversazioni-${new Date().toISOString().slice(0, 10)}.txt`;
+            link.click();
         }
 
         async function sendWifi() {

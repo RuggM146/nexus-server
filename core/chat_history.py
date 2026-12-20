@@ -44,6 +44,8 @@ def restore_dialogue(device_id, persona, dialogue):
     if saved and saved[0] == persona and time.time() - saved[2] < CHAT_IDLE_RESET_S:
         restored = _chat_messages(saved[1])[-CHAT_MAX_MESSAGES:]
         dialogue.dialogue.extend(restored)
+    elif saved:
+        _archive_chat(device_id, saved[0], saved[1], saved[2])
     _chats[device_id] = (persona, dialogue, time.time())
     return len(restored)
 
@@ -54,3 +56,35 @@ def save_dialogue(device_id, persona, dialogue):
     if saved and saved[1] is dialogue:
         _chats[device_id] = (persona, dialogue, time.time())
     return len(_chat_messages(dialogue))
+
+
+# Finished chats, newest last, for the console's "Conversazioni" tab. Memory only: lost at
+# every deploy or restart, like the live chats above.
+CHAT_ARCHIVE_MAX = 30
+_archive = deque(maxlen=CHAT_ARCHIVE_MAX)
+
+
+def _transcript(dialogue):
+    return [{"role": m.role, "content": m.content} for m in _chat_messages(dialogue)
+            if m.role in ("user", "assistant") and isinstance(m.content, str) and m.content]
+
+
+def _archive_chat(device_id, persona, dialogue, ended):
+    messages = _transcript(dialogue)
+    if messages:
+        _archive.append({"device_id": device_id, "persona": (persona or "")[:80],
+                         "ended": datetime.fromtimestamp(ended).strftime("%d/%m %H:%M"),
+                         "messages": messages})
+
+
+def start_new_chat(device_id, persona, dialogue):
+    """Voice command "nuova conversazione": archive this chat and forget it."""
+    _archive_chat(device_id, persona, dialogue, time.time())
+    dialogue.dialogue[:] = [m for m in dialogue.dialogue if m.role == "system" or m.is_temporary]
+
+
+def list_chats():
+    """Ongoing chats first, then the archive, newest first."""
+    ongoing = [{"device_id": d, "persona": (p or "")[:80], "ended": None, "messages": _transcript(dlg)}
+               for d, (p, dlg, _) in _chats.items()]
+    return [c for c in ongoing if c["messages"]] + list(reversed(_archive))

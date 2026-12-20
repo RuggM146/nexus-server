@@ -39,3 +39,22 @@ def test_chat_carries_on_until_an_hour_of_silence(monkeypatch):
     fourth = Dialogue()
     chat_history.restore_dialogue("dev", "Sei Platone.", fourth)
     assert fourth.dialogue == []
+
+
+def test_finished_chats_are_archived(monkeypatch):
+    monkeypatch.setattr(chat_history, "_chats", {})
+    monkeypatch.setattr(chat_history, "_archive", chat_history.deque(maxlen=5))
+
+    first = Dialogue()
+    chat_history.restore_dialogue("dev", "Sei Socrate.", first)
+    _talk(first, "Chi sei?", "Sono Socrate.")
+    chat_history.start_new_chat("dev", "Sei Socrate.", first)  # "nuova conversazione"
+    assert [m.role for m in first.dialogue] == ["system", "user"]  # prompt and few-shot stay
+    _talk(first, "Ciao", "Salve")
+
+    second = Dialogue()
+    chat_history.restore_dialogue("dev", "Sei Platone.", second)  # new persona closes the chat
+    chats = chat_history.list_chats()
+    assert [[m["content"] for m in c["messages"]] for c in chats] == [
+        ["Ciao", "Salve"], ["Chi sei?", "Sono Socrate."]]
+    assert all(c["ended"] for c in chats)

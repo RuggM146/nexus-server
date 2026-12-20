@@ -11,7 +11,7 @@ from core.api.vision_handler import VisionHandler
 from core.connection import ConnectionHandler
 from core.auth import AuthManager, AuthenticationError
 from core.utils.modules_initialize import initialize_modules
-from core.chat_history import get_chat_history, record_chat_message
+from core.chat_history import get_chat_history, list_chats, record_chat_message
 from core import console_settings
 from core.console_settings import save_settings
 from core.web_security import (
@@ -242,6 +242,7 @@ class UnifiedServer:
         wifi = console_settings.pending_wifi
         return web.json_response({
             **(self.config.get("nexus_device") or {}),
+            "city": self.config.get("plugins", {}).get("get_weather", {}).get("default_location", ""),
             "device_id": console_settings.last_device_id,
             # never the password
             "wifi": {k: wifi[k] for k in ("ssid", "device_id", "delivered_at") if k in wifi} or None,
@@ -264,6 +265,23 @@ class UnifiedServer:
             self.config["wakeup_words"] = [wake_word.replace(" ", "")]
             result = await self._persist_settings()
         return web.json_response(result)
+
+    async def handle_post_city(self, request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"success": False, "error": "JSON atteso"}, status=400)
+        city = data.get("city") if isinstance(data, dict) else None
+        error = console_settings.city_error(city)
+        if error:
+            return web.json_response({"success": False, "error": error}, status=400)
+        async with self.config_lock:
+            self.config.setdefault("plugins", {}).setdefault("get_weather", {})["default_location"] = city.strip()
+            result = await self._persist_settings()
+        return web.json_response(result)
+
+    async def handle_get_chats(self, request: web.Request) -> web.Response:
+        return web.json_response({"chats": list_chats()})
 
     async def handle_post_device_wifi(self, request: web.Request) -> web.Response:
         try:
@@ -419,6 +437,8 @@ class UnifiedServer:
         app.router.add_get("/api/device", self.handle_get_device)
         app.router.add_post("/api/device", self.handle_post_device)
         app.router.add_post("/api/device/wifi", self.handle_post_device_wifi)
+        app.router.add_post("/api/device/city", self.handle_post_city)
+        app.router.add_get("/api/chats", self.handle_get_chats)
         app.router.add_get("/api/mcp", self.handle_get_mcp)
         app.router.add_post("/api/mcp", self.handle_post_mcp)
         app.router.add_get("/api/status", self.handle_get_status)

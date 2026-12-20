@@ -5,8 +5,6 @@ server:
   websocket: wss://xiaozhi-server-icnq.onrender.com/xiaozhi/v1/
   # Indirizzo pubblico: la scheda scarica da qui gli aggiornamenti in data/bin (esp32-s3-audio-board_<versione>.bin)
   vision_explain: https://xiaozhi-server-icnq.onrender.com/mcp/vision/explain
-  # Ora italiana per la scheda (CET; con l'ora legale sarebbe 2)
-  timezone_offset: 1
 
 # Frasi che chiudono subito la conversazione: confrontate senza spazi, punteggiatura e maiuscole
 exit_commands:
@@ -22,6 +20,19 @@ nexus_device:
 # La stessa wake word senza spazi: il server la riconosce e non risponde
 wakeup_words:
   - "heynexus"
+# Città della scheda per meteo e contesto, modificabile dal pannello
+plugins:
+  get_weather:
+    default_location: "Roma"
+# Strumenti che l'assistente può usare (la lista sostituisce quella di config.yaml)
+Intent:
+  function_call:
+    functions:
+      - change_role
+      - web_search
+      - get_weather
+      - play_music
+      - nuova_conversazione
 # Dopo la wake word niente saluto: la scheda deve restare in ascolto della domanda
 enable_greeting: false
 # La risposta in cache è un audio cinese

@@ -2,11 +2,14 @@ FROM python:3.10-slim
 
 # Install system dependencies
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libopus0 ffmpeg locales && \
+    apt-get install -y --no-install-recommends libopus0 ffmpeg locales tzdata && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+# Italian time for the assistant ("che ore sono?") and the board clock
+ENV TZ=Europe/Rome
 
 # Copy requirements and install
 COPY requirements.txt .

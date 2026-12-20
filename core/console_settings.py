@@ -38,12 +38,53 @@ def extract_settings(config: dict) -> dict:
     if "nexus_device" in config:
         settings["nexus_device"] = config["nexus_device"]
         settings["wakeup_words"] = config.get("wakeup_words", [])
+    city = config.get("plugins", {}).get("get_weather", {}).get("default_location")
+    if city:
+        settings["plugins"] = {"get_weather": {"default_location": city}}
     return settings
 
 
 # ---- Board settings, delivered with the board's next version check (core/api/ota_handler.py)
 
-WAKE_WORD_RE = re.compile(r"^[a-z]+( [a-z]+){0,4}$")  # English words: the on-board model spells them
+WAKE_WORD_RE = re.compile(r"^[a-z]+( [a-z]+){0,4}$")  # letters without accents: the board spells them
+
+# The board's model only knows English phonemes and reads the wake word as English ("socrate"
+# becomes "sock-rate"): it also gets the Italian reading, spelled in its phoneme letters
+# (managed_components/espressif__esp-sr/tool/multinet_g2p.py), so both pronunciations wake it.
+_IT_LETTERS = {"a": "n", "e": "f", "i": "m", "o": "b", "u": "o", "y": "m", "b": "B", "d": "D",
+               "f": "F", "l": "L", "m": "M", "n": "N", "p": "P", "r": "R", "s": "S", "t": "T",
+               "v": "V", "k": "K", "c": "K", "g": "G", "q": "K", "w": "W", "j": "Y", "x": "KS",
+               "z": "TS", "h": ""}
+_SOFT = ("p", "q", "s", "LY")  # c, g, sc, gl before i/e: the i before a vowel is silent ("ciao")
+
+
+def italian_phonemes(text: str) -> str:
+    words = []
+    for word in text.split():
+        w = re.sub(r"([^aeiou])\1", r"\1", word)  # double consonants are said once here
+        out, i = "", 0
+        while i < len(w):
+            c, n1, n2 = w[i], w[i + 1:i + 2], w[i + 2:i + 3]
+            step = 1
+            if c in "cg" and n1 == "h":
+                out, step = out + ("K" if c == "c" else "G"), 2
+            elif c == "s" and n1 == "c" and n2 in ("e", "i"):
+                out, step = out + "s", 2
+            elif c in "cg" and n1 in ("e", "i"):
+                out += "p" if c == "c" else "q"
+            elif c == "g" and n1 == "n":
+                out, step = out + "NY", 2
+            elif c == "g" and n1 == "l" and n2 == "i":
+                out, step = out + "LY", 2
+            elif c == "q" and n1 == "u":
+                out, step = out + "KW", 2
+            else:
+                out += _IT_LETTERS.get(c, "")
+            i += step
+            if out.endswith(_SOFT) and w[i:i + 1] == "i" and w[i + 1:i + 2] in tuple("aeiou"):
+                i += 1
+        words.append(out)
+    return " ".join(words)
 
 # The Wi-Fi password is a secret: kept in memory only (never in console.yaml, the repository is
 # public) until the board it was meant for collects it, then dropped.
@@ -53,9 +94,15 @@ last_device_id = None  # board that last checked in: the Wi-Fi goes to it only
 
 def wake_word_error(wake_word, threshold):
     if not isinstance(wake_word, str) or not WAKE_WORD_RE.match(wake_word):
-        return "La wake word deve avere da 1 a 5 parole inglesi, solo lettere minuscole."
+        return "La wake word deve avere da 1 a 5 parole, solo lettere senza accenti."
     if not isinstance(threshold, int) or not 5 <= threshold <= 50:
         return "La soglia deve essere un numero intero tra 5 e 50."
+    return None
+
+
+def city_error(city):
+    if not isinstance(city, str) or not 1 <= len(city.strip()) <= 60:
+        return "Scrivi il nome della città (massimo 60 caratteri)."
     return None
 
 
@@ -72,6 +119,8 @@ def device_settings_for(config: dict, device_id) -> dict:
     global last_device_id
     last_device_id = device_id
     nexus = dict(config.get("nexus_device") or {})
+    if nexus.get("wake_word"):
+        nexus["wake_phonemes"] = italian_phonemes(nexus["wake_word"])
     if pending_wifi.get("device_id") == device_id and "password" in pending_wifi:
         nexus["wifi"] = {"ssid": pending_wifi["ssid"], "password": pending_wifi.pop("password")}
         pending_wifi["delivered_at"] = time.strftime("%H:%M")
@@ -92,7 +141,7 @@ async def save_settings(config: dict) -> bool:
     token = os.environ.get("GITHUB_TOKEN")
     if not token:
         return False
-    repo = os.environ.get("GITHUB_REPO", "RuggM146/xiaozhi-server")
+    repo = os.environ.get("GITHUB_REPO", "RuggM146/nexus-server")
     branch = os.environ.get("GITHUB_BRANCH", "main")
     url = f"{GITHUB_API}/repos/{repo}/contents/{SETTINGS_FILE}"
     headers = {

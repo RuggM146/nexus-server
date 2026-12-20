@@ -145,6 +145,10 @@ class PromptManager:
 
     def _get_location_info(self, client_ip: str) -> str:
         """获取位置信息"""
+        # Nexus: the city set in the console, not a lookup of the IP (a Chinese service)
+        city = self.config.get("plugins", {}).get("get_weather", {}).get("default_location")
+        if city:
+            return city
         try:
             # 先从缓存获取
             cached_location = self.cache_manager.get(self.CacheType.LOCATION, client_ip)

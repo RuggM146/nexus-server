@@ -361,7 +361,11 @@ def test_board_settings_and_wifi_handoff(unified, tmp_path, monkeypatch):
             assert res.status == 409
 
             assert console_settings.device_settings_for(server.config, "board") == {
-                "wake_word": "hey nexus", "wake_threshold": 12}
+                "wake_word": "hey nexus", "wake_threshold": 12, "wake_phonemes": "fm NfKSoS"}
+            res = await client.post("/api/device/city", json={"city": " "}, headers=TOKEN)
+            assert res.status == 400
+            res = await client.post("/api/device/city", json={"city": " Milano "}, headers=TOKEN)
+            assert res.status == 200
             res = await client.post("/api/device/wifi", json={"ssid": "Casa", "password": "corta"}, headers=TOKEN)
             assert res.status == 400
             res = await client.post("/api/device/wifi", json={"ssid": "Casa", "password": "segreta123"}, headers=TOKEN)
@@ -381,4 +385,12 @@ def test_board_settings_and_wifi_handoff(unified, tmp_path, monkeypatch):
         "ssid": "Casa", "password": "segreta123"}
     assert "wifi" not in console_settings.device_settings_for(server.config, "board")
     saved = (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")
-    assert "hey nexus" in saved and "segreta123" not in saved
+    assert "hey nexus" in saved and "Milano" in saved and "segreta123" not in saved
+
+
+def test_italian_wake_word_phonemes():
+    from core.console_settings import italian_phonemes
+
+    assert italian_phonemes("ehi socrate") == "fm SbKRnTf"
+    assert italian_phonemes("ciao maggiordomo") == "pnb MnqbRDbMb"  # silent i, double g
+    assert italian_phonemes("gnocchi figlio quadro") == "NYbKm FmLYb KWnDRb"

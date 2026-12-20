@@ -1,23 +1,24 @@
-# Nexus Voice Assistant — xiaozhi-server
+# Nexus Voice Assistant — nexus-server
 
 Server per l'assistente vocale Nexus (Waveshare ESP32-S3-AUDIO-Board), derivato da xinnan-tech/xiaozhi-esp32-server.
-Firmware: 78/xiaozhi-esp32 (ESP-IDF 6.1), in un repository separato (oggi solo in locale: `C:\Users\nuovoaccount\nexus\xiaozhi-esp32`).
+Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (ESP-IDF 6.1; clone locale `C:\Users\nuovoaccount\nexus\xiaozhi-esp32`, remote `upstream` = 78/xiaozhi-esp32). A ogni modifica del firmware: commit e push su `origin main`.
 
 ## Server
 - `app.py` avvia `core/unified_server.py` (aiohttp, una sola porta `$PORT`): OTA `/xiaozhi/ota/`, WebSocket `/xiaozhi/v1/`, Web Console `/` (`data/web/index.html`), API `/api/config|prompt|mcp|status|chat`.
-- Deploy: Render (Docker, piano Free, 512 MB, disco azzerato a ogni riavvio) → https://xiaozhi-server-icnq.onrender.com
+- Deploy: Render, servizio `nexus-server` (Docker, piano Free, 512 MB, disco azzerato a ogni riavvio) → https://xiaozhi-server-icnq.onrender.com (l'indirizzo onrender non si può rinominare: per cambiarlo serve un servizio nuovo). Ora italiana: `TZ=Europe/Rome` nel Dockerfile.
 - Provider (`data/.config.yaml`): ASR Groq `whisper-large-v3` (lingua `it`), LLM Gemini `gemini-flash-lite-latest` (endpoint OpenAI-compatibile), TTS Edge `it-IT-IsabellaNeural` (gratuito, senza chiave). SiliconFlow abbandonato: chiede un documento cinese e non supporta l'italiano. Niente modelli locali: non stanno in 512 MB.
 - Render Free spegne il servizio dopo 15 min senza traffico (riaccensione ~1 min) e azzera il disco: lo tiene sveglio la scheda con il controllo ogni 10 min descritto sotto (firmware: `InitializeServerKeepAwake` nel file della board, `Application::CheckServerWhileIdle`). Un ping del server verso il proprio URL pubblico non bastava: Render lo spegneva lo stesso. Acceso 24/7 usa ~744 delle 750 ore gratuite al mese del workspace.
 - Impostazioni dalla console (personalità = chiave `prompt`, modello, temperatura, token, voce): applicate subito e salvate in `data/console.yaml` (`core/console_settings.py`), che vince su `data/.config.yaml`. Con `GITHUB_TOKEN` su Render il file viene committato su main e Render si riaggiorna: prima di pushare dal clone locale fai `git pull`. Le chiavi API non ci finiscono mai.
 - Scheda ↔ server: da ferma la scheda rifà il controllo versione (`POST /xiaozhi/ota/`) ogni 10 min. Tiene sveglio Render e nella risposta riceve:
-  - il blocco `nexus`: wake word e soglia da `nexus_device`; si riavvia da sola per applicarle;
+  - il blocco `nexus`: wake word e soglia da `nexus_device`, più `wake_phonemes`, la lettura all'italiana (`italian_phonemes` in `core/console_settings.py`, alfabeto di esp-sr `multinet_g2p.py`): la scheda registra entrambe le pronunce e si riavvia da sola per applicarle;
   - una rete Wi-Fi inviata dal pannello. La password resta solo in memoria (`core/console_settings.py`, mai in `console.yaml`) e va solo alla scheda che si era collegata per ultima;
   - il firmware nuovo, se c'è.
 - Aggiornare il firmware via Wi-Fi:
   1. alza `PROJECT_VER` nel `CMakeLists.txt` del firmware e compila;
   2. copia `build/xiaozhi.bin` in `data/bin/esp32-s3-audio-board_<versione>.bin`, cancellando il precedente;
   3. fai commit e push. Entro 10 minuti la scheda, se è ferma, lo scarica da `server.vision_explain` e si riavvia.
-- Chat: `core/chat_history.py` tiene la conversazione di ogni scheda tra una connessione e l'altra, finché non passa un'ora di silenzio o cambia la personalità. Sta solo in memoria: si perde a ogni deploy.
+- Chat: `core/chat_history.py` tiene la conversazione di ogni scheda tra una connessione e l'altra, finché non passa un'ora di silenzio, cambia la personalità o l'utente dice «nuova conversazione» (strumento `nuova_conversazione`). Le chat chiuse vanno nell'archivio (`/api/chats`, tab Chat della console, scaricabile). Tutto solo in memoria: si perde a ogni deploy, e ogni salvataggio dalla console fa un deploy.
+- Strumenti (lista in `data/.config.yaml`, sostituisce quella di `config.yaml`): `get_weather` (Open-Meteo, senza chiave; città dal pannello = `plugins.get_weather.default_location`, usata anche come posizione nel prompt), `web_search`, `play_music` (file in `music/`), `change_role`, `nuova_conversazione`.
 - `/api/*` richiede l'header `X-Admin-Token` = `WEB_ADMIN_TOKEN`; senza token risponde solo da localhost. Le chiavi in `GET /api/config` restano mascherate.
 - Test: `python -m pytest tests/test_web_console.py -q` (stub dei moduli pesanti, servono solo aiohttp, PyYAML, pytest).
 
