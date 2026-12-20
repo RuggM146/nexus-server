@@ -185,6 +185,9 @@ class UnifiedServer:
                 # Update the selected TTS voice
                 if "voice" in data and tts is not None:
                     tts["voice"] = data["voice"]
+                for key in ("pitch", "rate"):  # Edge TTS: Hz and %, below zero = deeper, slower
+                    if key in data and tts is not None:
+                        tts[key] = max(-50, min(50, int(data[key])))
 
                 # Re-initialize modules
                 modules = initialize_modules(

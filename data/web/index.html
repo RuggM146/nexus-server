@@ -639,10 +639,29 @@
                     </div>
 
                     <div class="form-group">
-                        <label>Voce italiana (Edge TTS)</label>
+                        <label>Voce (Edge TTS)</label>
                         <select id="ttsVoiceSelect">
-                            <option value="it-IT-IsabellaNeural" selected>Isabella (femminile)</option>
-                            <option value="it-IT-DiegoNeural">Diego (maschile)</option>
+                            <optgroup label="Italiane">
+                                <option value="it-IT-DiegoNeural">Diego (maschile)</option>
+                                <option value="it-IT-IsabellaNeural" selected>Isabella (femminile)</option>
+                            </optgroup>
+                            <optgroup label="Multilingue: parlano italiano, con un leggero accento">
+                                <option value="en-US-AndrewMultilingualNeural">Andrew (maschile, caldo)</option>
+                                <option value="en-US-BrianMultilingualNeural">Brian (maschile)</option>
+                                <option value="en-AU-WilliamMultilingualNeural">William (maschile)</option>
+                                <option value="ko-KR-HyunsuMultilingualNeural">Hyunsu (maschile)</option>
+                                <option value="en-US-AvaMultilingualNeural">Ava (femminile)</option>
+                                <option value="en-US-EmmaMultilingualNeural">Emma (femminile)</option>
+                            </optgroup>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Tono</label>
+                        <select id="ttsToneSelect">
+                            <option value="0,0">Naturale</option>
+                            <option value="-8,-8">Grave (più basso e un po' più lento)</option>
+                            <option value="-15,-15">Severo e lento</option>
                         </select>
                     </div>
 
@@ -1001,6 +1020,7 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
                     }
                     if (tts && tts.voice) {
                         document.getElementById('ttsVoiceSelect').value = tts.voice;
+                        document.getElementById('ttsToneSelect').value = `${tts.pitch || 0},${tts.rate || 0}`;
                     }
                 }
             } catch (e) {
@@ -1016,6 +1036,7 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
                 api_key: document.getElementById('sfApiKeyInput').value,
                 voice: document.getElementById('ttsVoiceSelect').value
             };
+            [payload.pitch, payload.rate] = document.getElementById('ttsToneSelect').value.split(',').map(Number);
             try {
                 const res = await apiFetch('/api/config', {
                     method: 'POST',

@@ -274,6 +274,25 @@ def test_env_secrets_fill_config_and_are_not_saved(monkeypatch):
     assert config["LLM"]["GeminiLLM"]["api_key"] == "gemini-from-env"  # original untouched
 
 
+def test_voice_tone_is_applied_and_saved(unified, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    server = make_server(unified, None)
+
+    async def run():
+        client = await _client(server)
+        try:
+            res = await client.post("/api/config", json={
+                "voice": "en-US-AndrewMultilingualNeural", "pitch": -8, "rate": -99}, headers=TOKEN)
+            assert res.status == 200
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert server.config["TTS"]["EdgeTTS"] == {"voice": "en-US-AndrewMultilingualNeural", "pitch": -8, "rate": -50}
+    saved = (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")
+    assert "pitch: -8" in saved and "rate: -50" in saved
+
+
 def test_prompt_is_the_personality_and_is_saved_without_keys(unified, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     server = make_server(unified, None)

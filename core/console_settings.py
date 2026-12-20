@@ -34,7 +34,7 @@ def extract_settings(config: dict) -> dict:
     tts_name = selected.get("TTS")
     tts = config.get("TTS", {}).get(tts_name)
     if tts is not None and "voice" in tts:
-        settings["TTS"] = {tts_name: {"voice": tts["voice"]}}
+        settings["TTS"] = {tts_name: {k: tts[k] for k in ("voice", "pitch", "rate") if k in tts}}
     if "nexus_device" in config:
         settings["nexus_device"] = config["nexus_device"]
         settings["wakeup_words"] = config.get("wakeup_words", [])
