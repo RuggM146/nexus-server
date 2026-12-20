@@ -417,6 +417,7 @@ def test_tool_catalog(unified, tmp_path, monkeypatch):
         finally:
             await client.close()
 
+    assert "Intent" not in unified.console_settings.extract_settings(server.config)  # not chosen yet
     asyncio.run(run())
     # Outside the catalog stays; catalog tools in catalog order
     assert server.config["Intent"]["function_call"]["functions"] == ["hass_state", "play_radio", "get_news"]

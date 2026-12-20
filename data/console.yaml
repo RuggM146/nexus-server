@@ -17,8 +17,3 @@ LLM:
 TTS:
   EdgeTTS:
     voice: it-IT-DiegoNeural
-nexus_device:
-  wake_word: ei socrate
-  wake_threshold: 6
-wakeup_words:
-- eisocrate

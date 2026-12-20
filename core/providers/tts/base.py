@@ -6,6 +6,8 @@ import queue
 import asyncio
 import threading
 import traceback
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 
 from core.utils import p3
 from datetime import datetime
@@ -42,6 +44,9 @@ class TTSProviderBase(ABC):
             raise ValueError("tts_timeout must be a positive finite number")
         self.tts_text_queue = queue.Queue()
         self.tts_audio_queue = queue.Queue()
+        # Sentences being synthesized ahead, in speaking order (_prefetch, _emit_ready)
+        self._synth_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="tts-prefetch")
+        self._synth_queue = deque()
         self.tts_audio_first_sentence = True
         self.before_stop_play_files = []
         self.report_on_last = False
@@ -370,7 +375,8 @@ class TTSProviderBase(ABC):
     def tts_text_priority_thread(self):
         while not self.conn.stop_event.is_set():
             try:
-                message = self.tts_text_queue.get(timeout=1)
+                self._emit_ready(wait=False)
+                message = self.tts_text_queue.get(timeout=0.05 if self._synth_queue else 1)
                 if self.conn.client_abort:
                     logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
                     continue
@@ -379,6 +385,7 @@ class TTSProviderBase(ABC):
                     continue
                 if message.sentence_type == SentenceType.FIRST:
                     self.current_sentence_id = message.sentence_id
+                    self._synth_queue.clear()
                     self.tts_stop_request = False
                     self.processed_chars = 0
                     self.tts_text_buff = []
@@ -388,9 +395,10 @@ class TTSProviderBase(ABC):
                     self.tts_text_buff.append(message.content_detail)
                     segment_text = self._get_segment_text()
                     if segment_text:
-                        self.to_tts_stream(segment_text, opus_handler=self.handle_opus)
+                        self._prefetch(segment_text)
                 elif ContentType.FILE == message.content_type:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
+                    self._emit_ready(wait=True)
                     tts_file = message.content_file
                     if tts_file and tts_file.startswith(("http://", "https://")):
                         # Internet radio (plugins_func/functions/play_radio.py)
@@ -402,6 +410,7 @@ class TTSProviderBase(ABC):
                         )
                 if message.sentence_type == SentenceType.LAST:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
+                    self._emit_ready(wait=True)
                     self.tts_audio_queue.put(
                         (message.sentence_type, [], message.content_detail, message.sentence_id)
                     )
@@ -483,6 +492,7 @@ class TTSProviderBase(ABC):
     async def close(self):
         """资源清理方法"""
         self._sentence_text_map.clear()
+        self._synth_pool.shutdown(wait=False, cancel_futures=True)
         if hasattr(self, "ws") and self.ws:
             await self.ws.close()
 
@@ -548,6 +558,41 @@ class TTSProviderBase(ABC):
                 continue
             return end - 1
         return -1
+
+    def _prefetch(self, text):
+        """Starts synthesizing a sentence at once, while the earlier ones are still being
+        spoken: one at a time, each sentence waited 1-2 s for the previous one's synthesis."""
+        if not self.delete_audio_file:
+            return self.to_tts_stream(text, opus_handler=self.handle_opus)
+        self._synth_queue.append((text, self._synth_pool.submit(self._synthesize, text)))
+
+    def _synthesize(self, original_text):
+        text = MarkdownCleaner.clean_markdown(original_text)
+        if self._correct_words_pattern:
+            text = self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], text)
+        for attempt in range(5):
+            try:
+                audio = asyncio.run(self.text_to_speak(text, None))
+                if audio:
+                    return audio
+            except Exception as e:
+                logger.bind(tag=TAG).warning(f"语音生成失败{attempt + 1}次: {original_text}，错误: {e}")
+        logger.bind(tag=TAG).error(f"语音生成失败: {original_text}，请检查网络或服务是否正常")
+        return None
+
+    def _emit_ready(self, wait):
+        """Queues the synthesized sentences for sending, in order: every one when wait,
+        else only those already done. Sentences of an interrupted reply are dropped."""
+        while self._synth_queue and (wait or self._synth_queue[0][1].done()):
+            text, future = self._synth_queue.popleft()
+            audio = future.result()
+            sentence_id = getattr(self, "current_sentence_id", None)
+            if audio and not self.conn.client_abort and sentence_id == self.conn.sentence_id:
+                self.tts_audio_queue.put((SentenceType.FIRST, None, text, sentence_id))
+                audio_bytes_to_data_stream(
+                    audio, file_type=self.audio_file_type, is_opus=True, callback=self.handle_opus,
+                    sample_rate=self.conn.sample_rate, opus_encoder=self.opus_encoder,
+                )
 
     def _get_segment_text(self) -> Optional[str]:
         # 合并当前全部文本并处理未分割部分
@@ -636,7 +681,7 @@ class TTSProviderBase(ABC):
         if remaining_text:
             segment_text = textUtils.get_string_no_punctuation_or_emoji(remaining_text)
             if segment_text:
-                self.to_tts_stream(segment_text, opus_handler=opus_handler)
+                self._prefetch(segment_text)
                 self.processed_chars += len(full_text)
                 return True
         return False

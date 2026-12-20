@@ -38,10 +38,11 @@ def extract_settings(config: dict) -> dict:
     if "nexus_device" in config:
         settings["nexus_device"] = config["nexus_device"]
         settings["wakeup_words"] = config.get("wakeup_words", [])
-    intent = config.get("selected_module", {}).get("Intent")
-    functions = config.get("Intent", {}).get(intent, {}).get("functions")
-    if functions is not None:
-        settings["Intent"] = {intent: {"functions": functions}}
+    if config.get("tools_chosen"):
+        # Only once the catalog was saved: until then new default tools keep reaching the board
+        intent = config["selected_module"]["Intent"]
+        settings["tools_chosen"] = True
+        settings["Intent"] = {intent: {"functions": config["Intent"][intent]["functions"]}}
     city = config.get("plugins", {}).get("get_weather", {}).get("default_location")
     if city:
         settings["plugins"] = {"get_weather": {"default_location": city}}
@@ -85,6 +86,7 @@ def set_enabled_tools(config: dict, tool_ids) -> str | None:
         return "Strumento sconosciuto."
     functions = _functions(config)
     functions[:] = [f for f in functions if f not in catalog] + [t for t in catalog if t in tool_ids]
+    config["tools_chosen"] = True
     return None
 
 

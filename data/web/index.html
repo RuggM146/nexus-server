@@ -1170,7 +1170,8 @@ Al massimo due frasi per risposta: rispondi subito alla domanda.`,
                     const box_ = document.createElement('input');
                     box_.type = 'checkbox';
                     box_.value = tool.id;
-                    box_.checked = tool.enabled;
+                    box_.checked = tool.enabled && tool.available;
+                    box_.disabled = !tool.available;
                     box_.style.cssText = 'width: auto; margin-top: 0.3rem;';
                     const text = document.createElement('div');
                     const name = document.createElement('strong');

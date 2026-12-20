@@ -413,6 +413,15 @@ def stream_url_to_opus(conn, url, sentence_id, opus_encoder, callback, sample_ra
              "-i", url, "-t", str(RADIO_MAX_S), "-f", "s16le", "-ac", "1", "-ar", str(sample_rate), "-"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
+
+    def kill_when_interrupted():
+        # A stalled stream blocks the read below for up to -rw_timeout: end it at once
+        while proc.poll() is None and not conn.stop_event.wait(0.2):
+            if conn.client_abort or conn.sentence_id != sentence_id:
+                break
+        proc.kill()
+
+    threading.Thread(target=kill_when_interrupted, daemon=True).start()
     try:
         while not (conn.client_abort or conn.stop_event.is_set() or conn.sentence_id != sentence_id):
             chunk = proc.stdout.read(frame_bytes)
