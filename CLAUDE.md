@@ -16,7 +16,11 @@ Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (E
 - Aggiornare il firmware via Wi-Fi:
   1. alza `PROJECT_VER` nel `CMakeLists.txt` del firmware e compila;
   2. copia `build/xiaozhi.bin` in `data/bin/esp32-s3-audio-board_<versione>.bin`, cancellando il precedente;
-  3. fai commit e push. Entro 10 minuti la scheda, se è ferma, lo scarica da `server.vision_explain` e si riavvia.
+  3. fai commit e push. Entro 10 minuti la scheda, se è ferma, lo scarica da `server.vision_explain` e si riavvia (o subito, riavviandola: `python -m esptool --chip esp32s3 -p COM5 --after hard-reset chip-id`, non scrive niente).
+  - Via USB non usare `idf.py app-flash`: scrive ota_0, ma dopo un aggiornamento via Wi-Fi la scheda parte da ota_1 e resta sul firmware vecchio.
+- Wake word: MultiNet7 inglese; una parola sola («nexus») prende punteggi 0,01-0,02, quasi come il rumore (0,011), da qui la soglia 2; due parole dette all'inglese arrivano a 0,15-0,27. La scheda non manda l'audio della wake word (`CONFIG_SEND_WAKE_WORD_DATA` spento: il server lo trascriveva, «Lexus»), e una trascrizione uguale a una `wakeup_words` non ha risposta (`checkWakeupWords`).
+- Ascolto (firmware `StartFollowUpWindow`): dopo la wake word o K2 5 s per iniziare a parlare; dopo una risposta 5 s se era una domanda, altrimenti 2; mentre sente voce al massimo 15 s.
+- Sveglie e timer: strumenti della scheda (`self.alarm.set_timer|set_alarm|list|cancel_all`, nel file della board), salvati in NVS: suonano anche senza server e dopo un riavvio; il suono dura un minuto o finché si preme K2.
 - Chat: `core/chat_history.py` tiene la conversazione di ogni scheda tra una connessione e l'altra, finché non passa un'ora di silenzio, cambia la personalità o l'utente dice «nuova conversazione» (strumento `nuova_conversazione`). Le chat chiuse vanno nell'archivio (`/api/chats`, tab Chat della console, scaricabile). Tutto solo in memoria: si perde a ogni deploy, e ogni salvataggio dalla console fa un deploy.
 - Strumenti: catalogo nel pannello (tab Strumenti, `TOOL_CATALOG` in `core/console_settings.py`, `/api/tools`). Finché il catalogo non viene salvato valgono i default di `data/.config.yaml`; dopo, `console.yaml` tiene `tools_chosen` e la lista `Intent.function_call.functions`.
   - `get_weather`: Open-Meteo, senza chiave; città dal pannello = `plugins.get_weather.default_location`, usata anche come posizione nel prompt.
