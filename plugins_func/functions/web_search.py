@@ -87,7 +87,7 @@ async def _search_tavily(api_key: str, query: str, max_results: int) -> str:
     payload = {
         "query": query,
         "max_results": max_results,
-        "search_depth": "advanced",
+        "search_depth": "basic",  # 1 credit instead of 2: 1000 free searches a month
         "include_answer": "advanced",
     }
     logger.bind(tag=TAG).debug(f"Tavily搜索请求 | URL: {url} | payload: {payload}")
