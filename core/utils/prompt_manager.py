@@ -148,6 +148,8 @@ class PromptManager:
         # Nexus: the city set in the console, not a lookup of the IP (a Chinese service)
         city = self.config.get("plugins", {}).get("get_weather", {}).get("default_location")
         if city:
+            # The prompt reads the location back from this cache (build_enhanced_prompt)
+            self.cache_manager.set(self.CacheType.LOCATION, client_ip, city)
             return city
         try:
             # 先从缓存获取
