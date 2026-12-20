@@ -141,8 +141,8 @@ last_device_id = None  # board that last checked in: the Wi-Fi goes to it only
 def wake_word_error(wake_word, threshold):
     if not isinstance(wake_word, str) or not WAKE_WORD_RE.match(wake_word):
         return "La wake word deve avere da 1 a 5 parole, solo lettere senza accenti."
-    if not isinstance(threshold, int) or not 5 <= threshold <= 50:
-        return "La soglia deve essere un numero intero tra 5 e 50."
+    if not isinstance(threshold, int) or not 1 <= threshold <= 50:
+        return "La soglia deve essere un numero intero tra 1 e 50."
     return None
 
 

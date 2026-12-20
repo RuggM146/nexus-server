@@ -79,6 +79,13 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     enable_wakeup_words_response_cache = conn.config[
         "enable_wakeup_words_response_cache"
     ]
+    # Nexus: the board also sends the wake word's audio, so the transcript can be just
+    # "Nexus." Nothing to answer: the board keeps listening for the question.
+    _, filtered_text = remove_punctuation_and_length(text)
+    if filtered_text.lower() not in conn.config.get("wakeup_words", []):
+        return False
+    if not enable_wakeup_words_response_cache:
+        return True
 
     # 等待tts初始化，最多等待3秒
     start_time = time.time()
