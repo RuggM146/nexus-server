@@ -7,6 +7,7 @@ import threading
 import time
 import types
 
+import aiohttp
 import pytest
 
 
@@ -86,7 +87,7 @@ def test_sentences_are_synthesized_ahead_and_spoken_in_order(stubs, monkeypatch)
 
 
 def test_edge_audio_reaches_the_board_without_being_converted(stubs):
-    from core.providers.tts.edge import EXTRA_SILENCE_FRAMES, TTSProvider, join_frames, webm_frames
+    from core.providers.tts.edge import EXTRA_SILENCE_FRAMES, TTSProvider, WebmReader, join_frames
     from core.utils.audioRateController import packet_ms
 
     hybrid, celt = b"\x68" + b"a" * 119, b"\xd8" + b"b" * 299  # the two kinds of 20 ms frame Edge sends
@@ -98,7 +99,11 @@ def test_edge_audio_reaches_the_board_without_being_converted(stubs):
             + bytes.fromhex("1853806701ffffffffffffff")  # Segment and Cluster of unknown size
             + bytes.fromhex("1f43b67501ffffffffffffffe78100")
             + block(0xA3, hybrid) * 2 + block(0xA3, celt) + b"\xa0\x81" + block(0xA1, celt))
-    assert list(webm_frames(webm)) == [hybrid, hybrid, celt, celt]
+    for size in (1, 7, 200, len(webm)):  # however the network cuts it
+        reader, frames = WebmReader(), []
+        for i in range(0, len(webm), size):
+            frames += reader.feed(webm[i : i + size])
+        assert frames + reader.feed(b"", last=True) == [hybrid, hybrid, celt, celt]
 
     packet = join_frames([celt] * 3)
     assert packet == bytes([0xDB, 0x83, 255, 11, 255, 11]) + (b"b" * 299) * 3  # 255 + 4 x 11 = 299
@@ -112,15 +117,37 @@ def test_edge_audio_reaches_the_board_without_being_converted(stubs):
     tts.current_sentence_id = "s1"
     threading.Thread(target=tts.conn.loop.run_forever, daemon=True).start()
 
-    async def speak(text):
-        return [celt] * 6 + [hybrid] * EXTRA_SILENCE_FRAMES
+    async def edge_answer():
+        # The first try breaks after two packets; the second must not repeat them
+        for sent in (6 + EXTRA_SILENCE_FRAMES, 9 + EXTRA_SILENCE_FRAMES):
+            yield sent, sent > 6 + EXTRA_SILENCE_FRAMES
 
-    tts._speak = speak
+    turns = edge_answer()
+
+    class Socket:
+        closed = False
+
+        async def send_str(self, text):
+            self.frames, self.ends = await turns.__anext__()
+
+        async def __aiter__(self):
+            header = b"\x00\x02ab"
+            for i in range(self.frames):
+                frame = celt if i < 9 else hybrid
+                yield types.SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=header + block(0xA3, frame))
+            if self.ends:
+                yield types.SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="Path:turn.end")
+
+    async def connect():
+        return Socket()
+
+    tts._connect = connect
     tts._prefetch("Buongiorno")
     tts._emit_ready(wait=True)
-    assert [tts.tts_audio_queue.get_nowait()[1:3] for _ in range(3)] == [
-        (None, "Buongiorno"), (packet, None), (packet, None)]
-    assert tts.tts_audio_queue.empty()
+    queued = []
+    while not tts.tts_audio_queue.empty():
+        queued.append(tts.tts_audio_queue.get_nowait()[1:3])
+    assert queued == [(None, "Buongiorno")] + [(packet, None)] * 3
     tts.conn.loop.call_soon_threadsafe(tts.conn.loop.stop)
 
 

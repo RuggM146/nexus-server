@@ -47,6 +47,7 @@ class TTSProviderBase(ABC):
         # Sentences being synthesized ahead, in speaking order (_prefetch, _emit_ready)
         self._synth_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="tts-prefetch")
         self._synth_queue = deque()
+        self._speaking = None  # the one whose text has been announced
         self.tts_audio_first_sentence = True
         self.before_stop_play_files = []
         self.report_on_last = False
@@ -568,36 +569,64 @@ class TTSProviderBase(ABC):
         self.conn.mark("sentence")
         if not self.delete_audio_file:
             return self.to_tts_stream(text, opus_handler=self.handle_opus)
-        self._synth_queue.append((text, self._synth_pool.submit(self._synthesize, text)))
+        pieces = queue.SimpleQueue()  # of its audio, as they arrive
+        self._synth_queue.append((text, self._synth_pool.submit(self._synthesize, text, pieces.put), pieces))
 
-    def _synthesize(self, original_text):
+    def _make_audio(self, text, put):
+        """Gives put the audio of the text; a voice that streams gives it piece by piece."""
+        if audio := asyncio.run(self.text_to_speak(text, None)):
+            put(audio)
+
+    def _synthesize(self, original_text, put):
         text = MarkdownCleaner.clean_markdown(original_text)
         if self._correct_words_pattern:
             text = self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], text)
+        done = 0  # pieces already given: a second attempt starts after them
         for attempt in range(5):
+            made = 0
+
+            def put_new(piece):
+                nonlocal made, done
+                made += 1
+                if made > done:
+                    if not done:
+                        self.conn.mark("voice")
+                    done = made
+                    put(piece)
+
             try:
-                audio = asyncio.run(self.text_to_speak(text, None))
-                if audio:
-                    self.conn.mark("voice")
-                    return audio
+                self._make_audio(text, put_new)
+                if done:
+                    return
             except Exception as e:
-                logger.bind(tag=TAG).warning(f"语音生成失败{attempt + 1}次: {original_text}，错误: {e}")
+                logger.bind(tag=TAG).warning(f"语音生成失败{attempt + 1}次: {original_text}，错误: {e!r}")
         logger.bind(tag=TAG).error(f"语音生成失败: {original_text}，请检查网络或服务是否正常")
-        return None
 
     def _emit_ready(self, wait):
-        """Queues the synthesized sentences for sending, in order: every one when wait,
-        else only those already done. Sentences of an interrupted reply are dropped."""
-        while self._synth_queue and (wait or self._synth_queue[0][1].done()):
-            text, future = self._synth_queue.popleft()
-            audio = future.result()
+        """Queues the audio of the sentences for sending, in order: every one when wait,
+        else only what has already arrived. Sentences of an interrupted reply are dropped."""
+        while self._synth_queue:
+            text, future, pieces = self._synth_queue[0]
             sentence_id = getattr(self, "current_sentence_id", None)
-            if audio and not self.conn.client_abort and sentence_id == self.conn.sentence_id:
+            if self.conn.client_abort or sentence_id != self.conn.sentence_id:
+                self._synth_queue.clear()
+                return
+            finished = future.done()  # asked before looking for pieces: none comes after
+            try:
+                audio = pieces.get(timeout=0.05 if wait and not finished else 0)
+            except queue.Empty:
+                if finished:
+                    self._synth_queue.popleft()
+                elif not wait:
+                    return
+                continue
+            if pieces is not self._speaking:
+                self._speaking = pieces
                 self.tts_audio_queue.put((SentenceType.FIRST, None, text, sentence_id))
-                audio_bytes_to_data_stream(
-                    audio, file_type=self.audio_file_type, is_opus=True, callback=self.handle_opus,
-                    sample_rate=self.conn.sample_rate, opus_encoder=self.opus_encoder,
-                )
+            audio_bytes_to_data_stream(
+                audio, file_type=self.audio_file_type, is_opus=True, callback=self.handle_opus,
+                sample_rate=self.conn.sample_rate, opus_encoder=self.opus_encoder,
+            )
 
     def _get_segment_text(self) -> Optional[str]:
         # 合并当前全部文本并处理未分割部分

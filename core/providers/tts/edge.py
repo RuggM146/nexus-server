@@ -4,7 +4,6 @@ import re
 import struct
 import uuid
 from datetime import datetime
-from itertools import groupby
 from xml.sax.saxutils import escape
 
 import aiohttp
@@ -37,22 +36,33 @@ EXTRA_SILENCE_FRAMES = 20
 SENTENCE = re.compile(r".{15,}?(?:[.!?;:…]+[\"”»)]*(?=\s)|\n)", re.S)
 
 
-def webm_frames(webm):
-    """The Opus frames inside a WebM file."""
+class WebmReader:
+    """Takes the Opus frames out of a WebM file while the file arrives."""
 
-    def number(i, keep_marker):  # EBML: the leading zero bits tell how many bytes it takes
-        end = i + 9 - webm[i].bit_length()
-        value = int.from_bytes(webm[i:end], "big")
+    def __init__(self):
+        self.webm = bytearray()
+        self.at = 0
+
+    def _number(self, i, keep_marker):  # EBML: the leading zero bits tell how many bytes it takes
+        end = i + 9 - self.webm[i].bit_length()
+        value = int.from_bytes(self.webm[i:end], "big")
         return (value if keep_marker else value & ((1 << 7 * (end - i)) - 1)), end
 
-    i = 0
-    while i < len(webm):
-        element, i = number(i, True)
-        size, i = number(i, False)
-        if element in (0xA3, 0xA1):  # SimpleBlock, Block: 4 bytes of track, time and flags first
-            yield webm[i + 4 : i + size]
-        if element not in (0x18538067, 0x1F43B675, 0xA0):  # Segment, Cluster, BlockGroup: go inside
-            i += size
+    def feed(self, data, last=False):
+        """The frames completed by this piece of the file."""
+        self.webm += data
+        frames = []
+        while self.at + (0 if last else 11) < len(self.webm):  # an element starts with 12 bytes at most
+            element, i = self._number(self.at, True)
+            size, i = self._number(i, False)
+            if element in (0xA3, 0xA1):  # SimpleBlock, Block: 4 bytes of track, time and flags first
+                if i + size > len(self.webm):
+                    break  # the rest is in the next piece
+                frames.append(bytes(self.webm[i + 4 : i + size]))
+            if element not in (0x18538067, 0x1F43B675, 0xA0):  # Segment, Cluster, BlockGroup: go inside
+                i += size
+            self.at = i
+        return frames
 
 
 def join_frames(frames):
@@ -111,37 +121,47 @@ class TTSProvider(TTSProviderBase):
 
         asyncio.run_coroutine_threadsafe(open_one(), self.conn.loop)
 
-    async def _speak(self, text):
+    async def _speak(self, text, put):
+        """Gives put the packets of the speech, each after its length (p3), as soon as they arrive."""
         ws = self._idle.pop() if self._idle else await self._connect()
-        webm = bytearray()
+        reader, frames = WebmReader(), []
+        silence = 0 if "Multilingual" in self.voice else EXTRA_SILENCE_FRAMES
         await ws.send_str(ssml_headers_plus_data(connect_id(), date_to_string(), mkssml(self._settings, text)))
         async for message in ws:
+            last = message.type == aiohttp.WSMsgType.TEXT and "Path:turn.end" in message.data
             if message.type == aiohttp.WSMsgType.BINARY:  # header length (2 bytes), header, audio
-                webm += message.data[2 + int.from_bytes(message.data[:2], "big") :]
-            elif "Path:turn.end" in message.data:
+                frames += reader.feed(message.data[2 + int.from_bytes(message.data[:2], "big") :])
+            elif last:
+                frames += reader.feed(b"", last=True)
                 self._idle.append(ws)
-                return list(webm_frames(bytes(webm)))
+            # The last frames wait: they may be the silence at the end, which is not sent
+            while (ready := len(frames) - silence) > 0:
+                n = 1
+                while n < min(3, ready) and frames[n][0] == frames[0][0]:
+                    n += 1
+                if n < 3 and n == ready and not last:
+                    break  # the board expects packets of 60 ms: wait for the missing frames
+                packet = join_frames(frames[:n])
+                del frames[:n]
+                put(struct.pack(">BBH", 0, 0, len(packet)) + packet)
+            if last:
+                return
         raise ConnectionError("Edge closed the connection")
 
-    async def text_to_speak(self, text, output_file):
-        audio = b""
+    def _make_audio(self, text, put):
         for piece in split_text_by_byte_length(escape(remove_incompatible_characters(text)), 4096):
             # The connections belong to the server's loop, the callers run in worker threads
-            frames = await asyncio.wrap_future(
-                asyncio.run_coroutine_threadsafe(asyncio.wait_for(self._speak(piece), 10), self.conn.loop)
-            )
-            if "Multilingual" not in self.voice:
-                frames = frames[:-EXTRA_SILENCE_FRAMES]
-            for _, run in groupby(frames, key=lambda frame: frame[0]):
-                run = list(run)
-                for i in range(0, len(run), 3):  # the board expects packets of 60 ms
-                    packet = join_frames(run[i : i + 3])
-                    audio += struct.pack(">BBH", 0, 0, len(packet)) + packet
+            asyncio.run_coroutine_threadsafe(
+                asyncio.wait_for(self._speak(piece, put), 10), self.conn.loop).result()
+
+    async def text_to_speak(self, text, output_file):
+        packets = []
+        await asyncio.to_thread(self._make_audio, text, packets.append)
         if not output_file:
-            return audio
+            return b"".join(packets)
         os.makedirs(os.path.dirname(output_file), exist_ok=True)
         with open(output_file, "wb") as f:
-            f.write(audio)
+            f.writelines(packets)
 
     def _get_segment_text(self):
         text = "".join(self.tts_text_buff)[self.processed_chars :]
