@@ -168,6 +168,7 @@ class ConnectionHandler:
 
         # tts相关变量
         self.sentence_id = None
+        self.question_time, self.marks = time.monotonic(), {}
         # 处理TTS响应没有文本返回
         self.tts_MessageText = ""
 
@@ -1058,9 +1059,15 @@ class ConnectionHandler:
         # 更新系统prompt至上下文
         self.dialogue.update_system_message(self.prompt)
 
+    def mark(self, step):
+        """Seconds from the recognized question to each step of its answer, for the log."""
+        self.marks.setdefault(step, round(time.monotonic() - self.question_time, 2))
+
     def chat(self, query, depth=0):
         # 保存当前任务的sentence_id到局部变量，避免被新任务覆盖
         current_sentence_id = None
+        if depth == 0:
+            self.question_time, self.marks = time.monotonic(), {}
 
         if query is not None:
             self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
@@ -1160,6 +1167,7 @@ class ConnectionHandler:
         emotion_flag = True
         try:
             for response in llm_responses:
+                self.mark(f"model{depth or ''}")
                 if self.client_abort:
                     break
                 if self.intent_type == "function_call" and functions is not None:

@@ -170,6 +170,7 @@ class LLMProvider(LLMProviderBase):
             "model": self.model_name,
             "messages": dialogue,
             "stream": True,
+            "stream_options": {"include_usage": True},
             "tools": functions,
         }
 

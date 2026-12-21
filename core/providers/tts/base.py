@@ -562,6 +562,7 @@ class TTSProviderBase(ABC):
     def _prefetch(self, text):
         """Starts synthesizing a sentence at once, while the earlier ones are still being
         spoken: one at a time, each sentence waited 1-2 s for the previous one's synthesis."""
+        self.conn.mark("sentence")
         if not self.delete_audio_file:
             return self.to_tts_stream(text, opus_handler=self.handle_opus)
         self._synth_queue.append((text, self._synth_pool.submit(self._synthesize, text)))
@@ -574,6 +575,7 @@ class TTSProviderBase(ABC):
             try:
                 audio = asyncio.run(self.text_to_speak(text, None))
                 if audio:
+                    self.conn.mark("voice")
                     return audio
             except Exception as e:
                 logger.bind(tag=TAG).warning(f"语音生成失败{attempt + 1}次: {original_text}，错误: {e}")

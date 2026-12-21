@@ -33,7 +33,7 @@ def stubs(monkeypatch):
 
 
 def _conn():
-    return types.SimpleNamespace(client_abort=False, stop_event=threading.Event(),
+    return types.SimpleNamespace(mark=lambda step: None, client_abort=False, stop_event=threading.Event(),
                                  sentence_id="s1", sample_rate=16000)
 
 
