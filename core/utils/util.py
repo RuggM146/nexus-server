@@ -387,8 +387,8 @@ def audio_bytes_to_data_stream(
     直接用音频二进制数据转为opus/pcm数据，支持wav、mp3、p3
     """
     if file_type == "p3":
-        # 直接用p3解码
-        return p3.decode_opus_from_bytes_stream(audio_bytes, callback)
+        for packet in p3.decode_opus_from_bytes(audio_bytes)[0]:
+            callback(packet)
     else:
         # 其他格式用pydub
         with _ffmpeg_path_override():

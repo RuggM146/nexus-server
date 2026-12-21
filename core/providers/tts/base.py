@@ -653,7 +653,8 @@ class TTSProviderBase(ABC):
             callback: 文件处理函数
         """
         if tts_file.endswith(".p3"):
-            p3.decode_opus_from_file_stream(tts_file, callback=callback)
+            for packet in p3.decode_opus_from_file(tts_file)[0]:
+                callback(packet)
         elif self.conn.audio_format == "pcm":
             self.audio_to_pcm_data_stream(tts_file, callback=callback)
         else:

@@ -1,5 +1,6 @@
 """Radio streaming stops at once, and reply sentences are synthesized ahead, in order."""
 
+import asyncio
 import socket
 import sys
 import threading
@@ -85,7 +86,7 @@ def test_sentences_are_synthesized_ahead_and_spoken_in_order(stubs, monkeypatch)
 
 
 def test_edge_audio_reaches_the_board_without_being_converted(stubs):
-    from core.providers.tts.edge import join_frames, webm_frames
+    from core.providers.tts.edge import EXTRA_SILENCE_FRAMES, TTSProvider, join_frames, webm_frames
     from core.utils.audioRateController import packet_ms
 
     hybrid, celt = b"\x68" + b"a" * 119, b"\xd8" + b"b" * 299  # the two kinds of 20 ms frame Edge sends
@@ -102,6 +103,25 @@ def test_edge_audio_reaches_the_board_without_being_converted(stubs):
     packet = join_frames([celt] * 3)
     assert packet == bytes([0xDB, 0x83, 255, 11, 255, 11]) + (b"b" * 299) * 3  # 255 + 4 x 11 = 299
     assert [packet_ms(p) for p in (packet, join_frames([hybrid] * 2), hybrid)] == [60, 40, 20]
+
+    # The whole way from the voice service to the board's queue, as in a real answer
+    tts = TTSProvider({"voice": "it-IT-DiegoNeural"}, delete_audio_file=True)
+    tts.conn = _conn()
+    tts.conn.loop = asyncio.new_event_loop()
+    tts.opus_encoder = None
+    tts.current_sentence_id = "s1"
+    threading.Thread(target=tts.conn.loop.run_forever, daemon=True).start()
+
+    async def speak(text):
+        return [celt] * 6 + [hybrid] * EXTRA_SILENCE_FRAMES
+
+    tts._speak = speak
+    tts._prefetch("Buongiorno")
+    tts._emit_ready(wait=True)
+    assert [tts.tts_audio_queue.get_nowait()[1:3] for _ in range(3)] == [
+        (None, "Buongiorno"), (packet, None), (packet, None)]
+    assert tts.tts_audio_queue.empty()
+    tts.conn.loop.call_soon_threadsafe(tts.conn.loop.stop)
 
 
 def test_sentences_end_at_a_full_stop_but_not_inside_numbers(stubs):
