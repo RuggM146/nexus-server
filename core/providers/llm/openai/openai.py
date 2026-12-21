@@ -1,5 +1,6 @@
 import httpx
 import openai
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from openai.types import CompletionUsage
 from config.logger import setup_logging
 from core.utils.util import check_model_key
@@ -8,6 +9,9 @@ from urllib.parse import urlparse
 
 TAG = __name__
 logger = setup_logging()
+
+BACKUP_AFTER = 0.9  # seconds the main model has to start answering
+CALLS = ThreadPoolExecutor(8, thread_name_prefix="llm")
 
 # 需要禁用思考模式的平台域名及其对应参数（默认关闭思考模式）
 THINKING_DISABLED_DOMAINS = {
@@ -23,6 +27,15 @@ THINKING_DISABLED_DOMAINS = {
 THINKING_DISABLED_MODEL_EXCLUSIONS = {
     "modelarts-maas.com": ("glm-5.3",),
 }
+
+
+def _plain_tool_calls(messages):
+    """Without Gemini's signatures, which the other providers refuse."""
+    return [
+        {**m, "tool_calls": [{k: call[k] for k in ("id", "type", "function")} for call in m["tool_calls"]]}
+        if m.get("tool_calls") else m
+        for m in messages
+    ]
 
 
 class LLMProvider(LLMProviderBase):
@@ -77,7 +90,13 @@ class LLMProvider(LLMProviderBase):
         model_key_msg = check_model_key("LLM", self.api_key)
         if model_key_msg:
             logger.bind(tag=TAG).error(model_key_msg)
-        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout)
+        # By default a connection idle for 5 s is closed: every question paid for a new one
+        http = openai.DefaultHttpxClient(limits=httpx.Limits(max_connections=20, keepalive_expiry=120))
+        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout, http_client=http)
+        self.backup = config.get("backup") or {}
+        if self.backup.get("api_key"):
+            self.backup_client = openai.OpenAI(api_key=self.backup["api_key"], base_url=self.backup["base_url"],
+                                               timeout=custom_timeout, http_client=http)
 
     @staticmethod
     def normalize_dialogue(dialogue):
@@ -117,6 +136,27 @@ class LLMProvider(LLMProviderBase):
             logger.bind(tag=TAG).info(f"为域名 {domain} 禁用思考模式，参数: {params}")
             break
 
+    def _create(self, request_params):
+        """The stream of the model that starts first: the backup is asked only if the main one is slow or fails."""
+        calls = [CALLS.submit(self.client.chat.completions.create, **request_params)]
+        if self.backup.get("api_key"):
+            wait(calls, BACKUP_AFTER)
+            if not calls[0].done() or calls[0].exception():
+                params = {**request_params, **self.backup.get("params", {}), "model": self.backup["model_name"],
+                          "messages": _plain_tool_calls(request_params["messages"])}
+                calls.append(CALLS.submit(self.backup_client.chat.completions.create, **params))
+        for call in as_completed(calls):
+            if call.exception():
+                logger.bind(tag=TAG).warning(f"Model request failed: {call.exception()}")
+                continue
+            if call is not calls[0]:
+                logger.bind(tag=TAG).info(f"Answer from the backup model {self.backup['model_name']}")
+            for other in calls:
+                if other is not call:
+                    other.add_done_callback(lambda late: late.exception() or late.result().close())
+            return call.result()
+        raise calls[0].exception()
+
     def response(self, session_id, dialogue, **kwargs):
         dialogue = self.normalize_dialogue(dialogue)
 
@@ -141,7 +181,7 @@ class LLMProvider(LLMProviderBase):
         # 禁用思考模式
         self._apply_thinking_disabled(request_params)
 
-        responses = self.client.chat.completions.create(**request_params)
+        responses = self._create(request_params)
 
         is_active = True
         try:            
@@ -188,7 +228,7 @@ class LLMProvider(LLMProviderBase):
         # 禁用思考模式
         self._apply_thinking_disabled(request_params)
 
-        stream = self.client.chat.completions.create(**request_params)
+        stream = self._create(request_params)
 
         try:
             for chunk in stream:

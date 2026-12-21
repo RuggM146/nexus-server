@@ -93,7 +93,6 @@ async def main():
     site = web.TCPSite(runner, "0.0.0.0", server_port)
     await site.start()
     logger.bind(tag=TAG).info("Unified Web Console & WebSocket running on port {}", server_port)
-    import nexus_probe; nexus_probe.start(config)
 
     read_config_from_api = config.get("read_config_from_api", False)
     port = int(config["server"].get("http_port", 8003))
@@ -152,16 +151,9 @@ async def main():
 
         # 取消所有任务（关键修复点）
         stdin_task.cancel()
-        ws_task.cancel()
-        if ota_task:
-            ota_task.cancel()
 
         # 等待任务终止（必须加超时）
-        await asyncio.wait(
-            [stdin_task, ws_task, ota_task] if ota_task else [stdin_task, ws_task],
-            timeout=3.0,
-            return_when=asyncio.ALL_COMPLETED,
-        )
+        await asyncio.wait([stdin_task], timeout=3.0)
         print("服务器已关闭，程序退出。")
 
 

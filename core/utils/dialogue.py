@@ -114,7 +114,7 @@ class Dialogue:
 
             # 替换时间占位符
             full_prompt = full_prompt.replace(
-                "{{current_time}}", datetime.now().strftime("%H:%M")
+                "{{current_time}}", datetime.now().strftime("%A %d %B %Y, %H:%M")
             )
 
             # 填充记忆

@@ -264,6 +264,9 @@ class TTSProviderBase(ABC):
                 logger.bind(tag=TAG).error(f"Failed to generate TTS file: {e}")
                 return None
 
+    def prepare(self):
+        """Called as soon as a question arrives: time to open the connection for its answer."""
+
     @abstractmethod
     async def text_to_speak(self, text, output_file):
         pass
@@ -391,10 +394,10 @@ class TTSProviderBase(ABC):
                     self.tts_text_buff = []
                     self.is_first_sentence = True
                     self.tts_audio_first_sentence = True
+                    self.prepare()
                 elif ContentType.TEXT == message.content_type:
                     self.tts_text_buff.append(message.content_detail)
-                    segment_text = self._get_segment_text()
-                    if segment_text:
+                    while segment_text := self._get_segment_text():
                         self._prefetch(segment_text)
                 elif ContentType.FILE == message.content_type:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)

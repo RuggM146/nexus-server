@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 TAG = __name__
 logger = setup_logging()
 
+EARLY_PAUSE_MS = 400  # half of the pauses this long are the end of the sentence
+
 
 class ASRProviderBase(ABC):
     def __init__(self):
@@ -71,6 +73,19 @@ class ASRProviderBase(ABC):
                 conn.asr_audio = conn.asr_audio[-10:]
                 return
 
+            # The text is asked for at the first pause, so it is ready when the pause turns out to be
+            # the end; a finished question needs no longer pause
+            if conn.asr.interface_type != InterfaceType.STREAM and not conn.client_voice_stop:
+                if audio_have_voice:
+                    conn.early_text = None
+                elif conn.early_text is None and conn.vad_silence_ms >= EARLY_PAUSE_MS:
+                    conn.early_text = asyncio.ensure_future(
+                        self.speech_to_text_wrapper([b"".join(conn.asr_audio)], conn.session_id)
+                    )
+                elif conn.early_text and conn.early_text.done():
+                    text = conn.early_text.result()[0]
+                    conn.client_voice_stop = isinstance(text, str) and text.rstrip().endswith("?")
+
             # 自动模式下通过VAD检测到语音停止时触发识别
             if conn.asr.interface_type != InterfaceType.STREAM and conn.client_voice_stop:
                 # 直接使用asr_audio中的PCM数据
@@ -79,6 +94,10 @@ class ASRProviderBase(ABC):
                 if len(pcm_bytes) > 1920 * 15:
                     await self.handle_voice_stop(conn, [pcm_bytes])
                 conn.reset_audio_states()
+
+    async def _transcribe(self, conn: "ConnectionHandler", audio: List[bytes]):
+        early = await conn.early_text if conn.early_text else (None, None)
+        return early if early[0] else await self.speech_to_text_wrapper(audio, conn.session_id)
 
     # 处理语音停止
     async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes]):
@@ -96,9 +115,7 @@ class ASRProviderBase(ABC):
                 wav_data = self._pcm_to_wav(combined_pcm_data)
 
             # 定义ASR任务
-            asr_task = self.speech_to_text_wrapper(
-                asr_audio_task, conn.session_id
-            )
+            asr_task = self._transcribe(conn, asr_audio_task)
 
             if conn.voiceprint_provider and wav_data:
                 voiceprint_task = conn.voiceprint_provider.identify_speaker(

@@ -82,3 +82,136 @@ def test_sentences_are_synthesized_ahead_and_spoken_in_order(stubs, monkeypatch)
     while not tts.tts_audio_queue.empty():
         queued.append(tts.tts_audio_queue.get()[1:3])
     assert queued == [(None, "Uno"), (b"Uno", None), (None, "Due"), (b"Due", None), (None, "Tre"), (b"Tre", None)]
+
+
+def test_edge_audio_reaches_the_board_without_being_converted(stubs):
+    from core.providers.tts.edge import join_frames, webm_frames
+    from core.utils.audioRateController import packet_ms
+
+    hybrid, celt = b"\x68" + b"a" * 119, b"\xd8" + b"b" * 299  # the two kinds of 20 ms frame Edge sends
+
+    def block(element, frame):
+        return bytes([element]) + (0x4000 | len(frame) + 4).to_bytes(2, "big") + b"\x81\x00\x00\x80" + frame
+
+    webm = (bytes.fromhex("1a45dfa38442868101")          # header, skipped
+            + bytes.fromhex("1853806701ffffffffffffff")  # Segment and Cluster of unknown size
+            + bytes.fromhex("1f43b67501ffffffffffffffe78100")
+            + block(0xA3, hybrid) * 2 + block(0xA3, celt) + b"\xa0\x81" + block(0xA1, celt))
+    assert list(webm_frames(webm)) == [hybrid, hybrid, celt, celt]
+
+    packet = join_frames([celt] * 3)
+    assert packet == bytes([0xDB, 0x83, 255, 11, 255, 11]) + (b"b" * 299) * 3  # 255 + 4 x 11 = 299
+    assert [packet_ms(p) for p in (packet, join_frames([hybrid] * 2), hybrid)] == [60, 40, 20]
+
+
+def test_sentences_end_at_a_full_stop_but_not_inside_numbers(stubs):
+    from core.providers.tts.edge import TTSProvider
+
+    tts = object.__new__(TTSProvider)
+    tts.tts_text_buff, tts.processed_chars, sentences = [], 0, []
+    answer = "Certo! Oggi ci sono 12.5 gradi. Alle 9:30 piove, poi migliora. Vuoi altro? Ciao"
+    for i in range(0, len(answer), 7):  # as it arrives from the model
+        tts.tts_text_buff.append(answer[i : i + 7])
+        while sentence := tts._get_segment_text():
+            sentences.append(sentence)
+    assert sentences == ["Certo! Oggi ci sono 12.5 gradi", "Alle 9:30 piove, poi migliora"]
+    assert answer[tts.processed_chars :] == " Vuoi altro? Ciao"  # too short to be spoken alone
+
+
+def _model(name, seconds, fails=False):
+    """A model that starts answering after some seconds; it notes the requests and the streams closed."""
+    log = []
+
+    class Stream(list):
+        def close(self):
+            log.append("closed")
+
+    def create(**params):
+        log.append(params)
+        time.sleep(seconds)
+        if fails:
+            raise RuntimeError("503")
+        return Stream([name])
+
+    client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)))
+    return client, log
+
+
+@pytest.mark.parametrize("seconds, fails, answers, waited", [
+    (0.0, False, "main", 0.1),    # quick: the backup is not even asked
+    (1.0, False, "backup", 0.4),  # slow: the backup takes over, and the late stream is closed
+    (0.0, True, "backup", 0.1),   # an error: no wait at all
+])
+def test_backup_model_answers_when_the_main_one_does_not(stubs, monkeypatch, seconds, fails, answers, waited):
+    from core.providers.llm.openai import openai as provider
+
+    monkeypatch.setattr(provider, "BACKUP_AFTER", 0.2)
+    llm = object.__new__(provider.LLMProvider)
+    llm.client, main = _model("main", seconds, fails)
+    llm.backup_client, backup = _model("backup", 0.0)
+    llm.backup = {"api_key": "k", "model_name": "other", "params": {"reasoning_effort": "low"}}
+    call = {"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}, "index": 0, "extra_content": {"google": {}}}
+    start = time.time()
+    assert list(llm._create({"model": "m", "messages": [{"role": "assistant", "tool_calls": [call]}]})) == [answers]
+    assert time.time() - start < waited + 0.1
+    if answers == "main":
+        assert backup == []
+    else:
+        assert backup[0]["model"] == "other" and backup[0]["reasoning_effort"] == "low"
+        assert set(backup[0]["messages"][0]["tool_calls"][0]) == {"id", "type", "function"}
+    if seconds:
+        time.sleep(seconds)
+        assert main[-1] == "closed"
+
+
+@pytest.mark.parametrize("first, second, asked, frames", [
+    ("Che ore sono?", None, 1, 8),       # a question: over as soon as its text is ready
+    ("Metti un po' di jazz.", None, 1, 17),  # otherwise it waits for the whole pause (1 s)
+    ("", "Metti un po' di jazz.", 2, 17),    # the early request failed: one more try
+])
+def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second, asked, frames):
+    import asyncio
+    import importlib
+
+    for name in ("core.handle.receiveAudioHandle", "core.providers.asr.base"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    heard = []
+
+    async def start_to_chat(conn, text):
+        heard.append(text)
+
+    monkeypatch.setitem(sys.modules, "core.handle.receiveAudioHandle",
+                        types.SimpleNamespace(startToChat=start_to_chat, handleAudioMessage=None))
+    monkeypatch.setitem(sys.modules, "core.handle.reportHandle",
+                        types.SimpleNamespace(enqueue_asr_report=lambda *a: None, enqueue_tts_report=None))
+    base = importlib.import_module("core.providers.asr.base")
+    answers, requests = [first, second], []
+
+    class ASR(base.ASRProviderBase):
+        interface_type = base.InterfaceType.NON_STREAM
+
+        async def speech_to_text(self, *a):
+            pass
+
+        async def speech_to_text_wrapper(self, audio, session_id):
+            requests.append(len(audio[0]))
+            return answers[len(requests) - 1], None
+
+    conn = types.SimpleNamespace(client_listen_mode="auto", asr_audio=[], client_have_voice=True, client_voice_stop=False,
+                                 vad_silence_ms=0, early_text=None, session_id="s", voiceprint_provider=None, asr=ASR())
+    conn.reset_audio_states = lambda: conn.asr_audio.clear()
+
+    async def talk():
+        silent = 0
+        for _ in range(20):
+            await conn.asr.receive_audio(conn, b"\0" * 1920, True)
+        while not heard:
+            silent += 1
+            conn.vad_silence_ms = silent * 60
+            conn.client_voice_stop = conn.client_voice_stop or conn.vad_silence_ms >= 1000
+            await conn.asr.receive_audio(conn, b"\0" * 1920, False)
+            await asyncio.to_thread(int)  # lets the request finish (conftest replaces asyncio.sleep)
+        return silent
+
+    assert asyncio.run(talk()) == frames
+    assert heard == [second or first] and len(requests) == asked

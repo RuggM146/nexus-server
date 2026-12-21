@@ -7,6 +7,18 @@ TAG = __name__
 logger = setup_logging()
 
 
+def packet_ms(packet):
+    """How long an Opus packet lasts (RFC 6716, section 3.1): not all of Edge's last 60 ms."""
+    config, code = packet[0] >> 3, packet[0] & 3
+    if config < 12:
+        frame = (10, 20, 40, 60)[config % 4]
+    elif config < 16:
+        frame = (10, 20)[config % 2]
+    else:
+        frame = (2.5, 5, 10, 20)[config % 4]
+    return frame * (packet[1] & 63 if code == 3 else min(code, 1) + 1)
+
+
 class AudioRateController:
     """
     音频速率控制器 - 按照60ms帧时长精确控制音频发送
@@ -23,6 +35,7 @@ class AudioRateController:
         """
         # 流控间隔（毫秒）：send_delay > 0 时用配置值，否则用 frame_duration
         self.interval_ms = send_delay if send_delay > 0 else frame_duration
+        self.fixed_interval = send_delay > 0
         self.queue = deque()
         self.play_position = 0  # 虚拟播放位置（毫秒）
         self.start_timestamp = None  # 开始时间戳（只读，不修改）
@@ -142,7 +155,7 @@ class AudioRateController:
 
                 # 时间已到，从队列移除并发送
                 self.queue.popleft()
-                self.play_position += self.interval_ms
+                self.play_position += self.interval_ms if self.fixed_interval else packet_ms(opus_packet)
                 try:
                     await send_audio_callback(opus_packet)
                 except Exception as e:

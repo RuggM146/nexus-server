@@ -1,3 +1,4 @@
+import asyncio
 import time
 import os
 from config.logger import setup_logging
@@ -9,6 +10,7 @@ import requests
 
 TAG = __name__
 logger = setup_logging()
+SESSION = requests.Session()  # keeps the connection open between questions
 
 class ASRProvider(ASRProviderBase):
     def __init__(self, config: dict, delete_audio_file: bool):
@@ -32,37 +34,25 @@ class ASRProvider(ASRProviderBase):
                 return "", None
             file_path = artifacts.file_path
                 
-            logger.bind(tag=TAG).info(f"file path: {file_path}")
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-            }
-            
-            # 使用data参数传递模型名称
-            data = {
-                "model": self.model
-            }
+            data = {"model": self.model, "response_format": "verbose_json"}
             if self.language:  # es. "it": evita che Whisper scambi frasi brevi per un'altra lingua
                 data["language"] = self.language
+            with open(file_path, "rb") as audio_file:
+                audio = audio_file.read()
 
-
-            with open(file_path, "rb") as audio_file:  # 使用with语句确保文件关闭
-                files = {
-                    "file": audio_file
-                }
-
-                start_time = time.time()
-                response = requests.post(
-                    self.api_url,
-                    files=files,
-                    data=data,
-                    headers=headers
-                )
-                logger.bind(tag=TAG).debug(
-                    f"语音识别耗时: {time.time() - start_time:.3f}s | 结果: {response.text}"
-                )
+            start_time = time.time()
+            # In a thread: the server's loop goes on sending and receiving audio meanwhile
+            response = await asyncio.to_thread(
+                SESSION.post, self.api_url, files={"file": ("audio.wav", audio)}, data=data,
+                headers={"Authorization": f"Bearer {self.api_key}"}, timeout=10,
+            )
 
             if response.status_code == 200:
-                text = response.json().get("text", "")
+                result = response.json()
+                text = result.get("text", "")
+                scores = [(round(s.get("no_speech_prob", 0), 3), round(s.get("avg_logprob", 0), 2))
+                          for s in result.get("segments") or []]
+                logger.bind(tag=TAG).info(f"Heard in {time.time() - start_time:.2f} s: {text} {scores}")
                 return text, file_path
             else:
                 raise Exception(f"API请求失败: {response.status_code} - {response.text}")

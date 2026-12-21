@@ -6,7 +6,6 @@
 import os
 import asyncio
 import hashlib
-import threading
 from typing import Dict, Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -49,6 +48,9 @@ EMOJI_List = [
     "😜",
     "🙄",
 ]
+
+# In place of the weather while no report is in memory
+NO_WEATHER = "not loaded yet: if the user asks, call get_weather, for the local city too"
 
 
 class PromptManager:
@@ -171,50 +173,13 @@ class PromptManager:
             self.logger.bind(tag=TAG).error(f"获取位置信息失败: {e}")
             return "未知位置"
 
-    def _get_weather_info(self, conn: "ConnectionHandler", location: str) -> str:
-        """获取天气信息"""
-        try:
-            # 先从缓存获取
-            cached_weather = self.cache_manager.get(self.CacheType.WEATHER, location)
-            if cached_weather is not None:
-                return cached_weather
+    def _load_weather(self, conn: "ConnectionHandler", location: str) -> None:
+        """Nexus: a connection never waits for the weather. Without a recent report in memory it
+        is fetched in the background, for the next prompt and for the get_weather tool."""
+        from plugins_func.functions.get_weather import cached_report, weather_report
 
-            # 缓存未命中，调用 async get_weather 函数
-            # Windows ProactorEventLoop 不支持 run_coroutine_threadsafe().result()
-            # 因此用 call_soon_threadsafe 提交任务 + threading.Event 等待结果
-            # 注意：Event.wait() 只阻塞当前线程池线程，不阻塞主事件循环
-            from plugins_func.functions.get_weather import get_weather
-            from plugins_func.register import ActionResponse
-
-            result_holder = []
-            exception_holder = []
-
-            async def _call():
-                try:
-                    result_holder.append(
-                        await get_weather(conn, location=location, lang="zh_CN")
-                    )
-                except Exception as e:
-                    exception_holder.append(e)
-                finally:
-                    event.set()
-
-            event = threading.Event()
-            conn.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_call()))
-            if not event.wait(timeout=10):
-                raise TimeoutError("获取天气信息超时")
-            if exception_holder:
-                raise exception_holder[0]
-            result = result_holder[0]
-            if isinstance(result, ActionResponse):
-                weather_report = result.result
-                self.cache_manager.set(self.CacheType.WEATHER, location, weather_report)
-                return weather_report
-            return "天气信息获取失败"
-
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"获取天气信息失败: {e}")
-            return "天气信息获取失败"
+        if not cached_report(location):
+            asyncio.run_coroutine_threadsafe(weather_report(location), conn.loop)
 
     def update_context_info(self, conn, client_ip: str):
         """同步更新上下文信息"""
@@ -236,8 +201,7 @@ class PromptManager:
                 and "weather_info" in self.base_prompt_template
                 and local_address
             ):
-                # 获取天气信息（使用全局缓存）
-                self._get_weather_info(conn, local_address)
+                self._load_weather(conn, local_address)
 
             # 获取配置的上下文数据
             if hasattr(conn, "device_id") and conn.device_id:
@@ -289,10 +253,9 @@ class PromptManager:
 
                 # 获取天气信息（从全局缓存）
                 if local_address:
-                    weather_info = (
-                        self.cache_manager.get(self.CacheType.WEATHER, local_address)
-                        or ""
-                    )
+                    from plugins_func.functions.get_weather import cached_report
+
+                    weather_info = cached_report(local_address) or NO_WEATHER
 
             # 获取TTS选择的语言，默认值为中文
             language = (
@@ -321,12 +284,13 @@ class PromptManager:
                 *args,
                 **kwargs,
             )
-            self.cache_manager.set(
-                self.CacheType.DEVICE_PROMPT,
-                enhanced_cache_key,
-                enhanced_prompt,
-                ttl=300,
-            )
+            if weather_info != NO_WEATHER:  # else the next connection may already have the weather
+                self.cache_manager.set(
+                    self.CacheType.DEVICE_PROMPT,
+                    enhanced_cache_key,
+                    enhanced_prompt,
+                    ttl=300,
+                )
             self.logger.bind(tag=TAG).debug(
                 f"构建增强提示词成功，长度: {len(enhanced_prompt)}"
             )

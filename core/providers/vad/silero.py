@@ -1,4 +1,3 @@
-import time
 import os
 import numpy as np
 import onnxruntime
@@ -102,14 +101,15 @@ class VADProvider(VADProviderBase):
                     conn.client_voice_window.count(True) >= self.frame_window_threshold
                 )
 
-                # 如果之前有声音，但本次没有声音，且与上次有声音的时间差已经超过了静默阈值，则认为已经说完一句话
-                if conn.client_have_voice and not client_have_voice:
-                    stop_duration = time.time() * 1000 - conn.vad_last_voice_time
-                    if stop_duration >= self.silence_threshold_ms:
-                        conn.client_voice_stop = True
+                # The pause is counted on the audio (32 ms per chunk): on the clock, a hiccup of the
+                # network in the middle of a sentence looked like its end
                 if client_have_voice:
                     conn.client_have_voice = True
-                    conn.vad_last_voice_time = time.time() * 1000
+                    conn.vad_silence_ms = 0
+                elif conn.client_have_voice:
+                    conn.vad_silence_ms += 32
+                    if conn.vad_silence_ms >= self.silence_threshold_ms:
+                        conn.client_voice_stop = True
 
             return client_have_voice
         except Exception as e:

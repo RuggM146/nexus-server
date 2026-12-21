@@ -1,7 +1,15 @@
-"""Weather from Open-Meteo: free, no key, worldwide (non-commercial use)."""
+"""Weather from Open-Meteo, or from MET Norway when Open-Meteo refuses: both free, no key, worldwide.
 
-import httpx
+Open-Meteo counts the requests of each IP address, and Render's is shared with many other sites."""
+
+import asyncio
+from datetime import date, datetime, timedelta, timezone
+from statistics import mode
+from zoneinfo import ZoneInfo
+
 from config.logger import setup_logging
+from core.utils.cache.manager import cache_manager, CacheType
+from plugins_func.functions._shared import DAYS, MAX_S, web_client
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
 from typing import TYPE_CHECKING
 
@@ -17,7 +25,7 @@ GET_WEATHER_FUNCTION_DESC = {
         "name": "get_weather",
         "description": (
             "Meteo attuale e previsioni dei prossimi 7 giorni di una città. "
-            "Il meteo della città dell'utente è già nel contesto: chiamala solo per altre città."
+            "Se il meteo della città dell'utente è già nel contesto, chiamala solo per le altre."
         ),
         "parameters": {
             "type": "object",
@@ -26,7 +34,6 @@ GET_WEATHER_FUNCTION_DESC = {
                     "type": "string",
                     "description": "Nome della città, per esempio Milano. Vuoto = città dell'utente",
                 },
-                "lang": {"type": "string", "description": "Ignorato: il meteo è in italiano"},
             },
             "required": [],
         },
@@ -46,65 +53,154 @@ WMO_CODES = {
     85: "rovesci di neve", 86: "forti rovesci di neve",
     95: "temporale", 96: "temporale con grandine", 99: "temporale con forte grandine",
 }
-DAYS = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
+# MET Norway's names for the sky, as the closest WMO code; the ones with thunder are all 95
+MET_SYMBOLS = {
+    "clearsky": 0, "fair": 1, "partlycloudy": 2, "cloudy": 3, "fog": 45,
+    "lightrain": 61, "rain": 63, "heavyrain": 65, "lightsnow": 71, "snow": 73, "heavysnow": 75,
+    "lightsleet": 77, "sleet": 77, "heavysleet": 77,
+    "lightsleetshowers": 77, "sleetshowers": 77, "heavysleetshowers": 77,
+    "lightrainshowers": 80, "rainshowers": 81, "heavyrainshowers": 82,
+    "lightsnowshowers": 85, "snowshowers": 85, "heavysnowshowers": 86,
+}
 
 
-async def fetch_weather_report(location: str):
-    """Italian weather report for a city name, or None when the city or the service is not found."""
-    async with httpx.AsyncClient(timeout=10) as client:
-        geo = (await client.get(
-            "https://geocoding-api.open-meteo.com/v1/search",
-            params={"name": location, "count": 1, "language": "it", "format": "json"},
-        )).json()
-        if not geo.get("results"):
+async def _get_json(client, url, params):
+    response = await client.get(url, params=params)
+    # The body says why: {"error": true, "reason": "Daily API request limit exceeded..."}
+    if not response.is_success or '"error":true' in response.text:
+        raise RuntimeError(f"{response.status_code} {response.text[:200]}")
+    return response.json()
+
+
+async def _find_place(client, location):
+    """Name, coordinates and time zone of a city, remembered; None when nobody knows it."""
+    key = location.strip().lower()
+    place = cache_manager.get(CacheType.LOCATION, key, namespace="coordinates")
+    if place:
+        return place
+    try:
+        data = await _get_json(client, "https://geocoding-api.open-meteo.com/v1/search",
+                               {"name": location, "count": 1, "language": "it", "format": "json"})
+        if data.get("results"):
+            found = data["results"][0]
+            place = {**found, "zone": ZoneInfo(found["timezone"])}
+    except Exception as e:
+        logger.bind(tag=TAG).warning(f"Open-Meteo geocoding, {location}: {e!r}")
+    if not place:
+        found = await _get_json(client, "https://nominatim.openstreetmap.org/search",
+                                {"q": location, "format": "jsonv2", "limit": 1, "addressdetails": 1,
+                                 "accept-language": "it"})
+        if not found:
             return None
-        place = geo["results"][0]
-        data = (await client.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": place["latitude"], "longitude": place["longitude"],
-                "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
-                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-                "timezone": "auto", "forecast_days": 7,
-            },
-        )).json()
-    from datetime import date
+        address, longitude = found[0]["address"], float(found[0]["lon"])
+        place = {
+            "name": found[0]["name"], "admin1": address.get("state"), "country": address.get("country"),
+            "latitude": float(found[0]["lat"]), "longitude": longitude,
+            # shortcut: abroad the time zone is guessed from the longitude, an hour or two off:
+            # look it up if that ever matters while both Open-Meteo services refuse
+            "zone": ZoneInfo("Europe/Rome") if address.get("country_code") == "it"
+                    else timezone(timedelta(hours=round(longitude / 15))),
+        }
+    cache_manager.set(CacheType.LOCATION, key, place, namespace="coordinates")
+    return place
 
-    now, daily = data["current"], data["daily"]
+
+def _report(place, now, days):
+    """The text for the model. days, from today on: (date, WMO code, min, max, rain)."""
     name = ", ".join(x for x in (place.get("name"), place.get("admin1"), place.get("country")) if x)
-    lines = [
-        f"Località: {name}",
-        f"Adesso: {WMO_CODES.get(now['weather_code'], 'n/d')}, {round(now['temperature_2m'])} gradi "
-        f"(percepiti {round(now['apparent_temperature'])}), umidità {now['relative_humidity_2m']}%, "
-        f"vento {round(now['wind_speed_10m'])} km/h",
-        "Prossimi giorni:",
-    ]
-    for i, day in enumerate(daily["time"]):
-        label = "oggi" if i == 0 else "domani" if i == 1 else DAYS[date.fromisoformat(day).weekday()]
-        rain = daily["precipitation_probability_max"][i]
+    lines = [f"Località: {name}", f"Adesso: {now}", "Prossimi giorni:"]
+    for i, (day, code, low, high, rain) in enumerate(days):
+        label = "oggi" if i == 0 else "domani" if i == 1 else DAYS[day.weekday()]
         lines.append(
-            f"{label} {day}: {WMO_CODES.get(daily['weather_code'][i], 'n/d')}, "
-            f"min {round(daily['temperature_2m_min'][i])} max {round(daily['temperature_2m_max'][i])} gradi"
-            + (f", pioggia {rain}%" if rain is not None else "")
+            f"{label} {day}: {WMO_CODES.get(code, 'n/d')}, min {round(low)} max {round(high)} gradi"
+            + (f", pioggia {rain}" if rain else "")
         )
     return "\n".join(lines)
 
 
-@register_function("get_weather", GET_WEATHER_FUNCTION_DESC, ToolType.SYSTEM_CTL)
-async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str = "it"):
-    from core.utils.cache.manager import cache_manager, CacheType
+async def _open_meteo(client, place):
+    data = await _get_json(client, "https://api.open-meteo.com/v1/forecast", {
+        "latitude": place["latitude"], "longitude": place["longitude"],
+        "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        "timezone": "auto", "forecast_days": 7,
+    })
+    now, daily = data["current"], data["daily"]
+    return _report(
+        place,
+        f"{WMO_CODES.get(now['weather_code'], 'n/d')}, {round(now['temperature_2m'])} gradi "
+        f"(percepiti {round(now['apparent_temperature'])}), umidità {now['relative_humidity_2m']}%, "
+        f"vento {round(now['wind_speed_10m'])} km/h",
+        [(date.fromisoformat(day), code, low, high, None if rain is None else f"{rain}%")
+         for day, code, low, high, rain in zip(
+             daily["time"], daily["weather_code"], daily["temperature_2m_min"],
+             daily["temperature_2m_max"], daily["precipitation_probability_max"])],
+    )
 
-    # The console's "Città" (plugins.get_weather.default_location) is where the board is
-    location = location or conn.config.get("plugins", {}).get("get_weather", {}).get("default_location") or "Roma"
-    cache_key = f"open_meteo_{location.lower()}"
-    report = cache_manager.get(CacheType.WEATHER, cache_key)
+
+async def _met_norway(client, place):
+    """MET Norway gives hours, then blocks of six, in UTC: they are gathered here into local days."""
+    data = await _get_json(client, "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+                           {"lat": round(place["latitude"], 4), "lon": round(place["longitude"], 4)})
+    now, days = None, {}
+    for step in data["properties"]["timeseries"]:
+        coming = step["data"].get("next_1_hours") or step["data"].get("next_6_hours")
+        if not coming:
+            continue  # the last step
+        air, symbol = step["data"]["instant"]["details"], coming["summary"]["symbol_code"]
+        code = 95 if "thunder" in symbol else MET_SYMBOLS.get(symbol.split("_")[0], 3)
+        now = now or (f"{WMO_CODES[code]}, {round(air['air_temperature'])} gradi, "
+                      f"umidità {round(air['relative_humidity'])}%, vento {round(air['wind_speed'] * 3.6)} km/h")
+        day = datetime.fromisoformat(step["time"].replace("Z", "+00:00")).astimezone(place["zone"]).date()
+        days.setdefault(day, []).append(
+            (code, air["air_temperature"], coming["details"]["precipitation_amount"]))
+    today, rows = datetime.now(place["zone"]).date(), []
+    for day in [day for day in days if day >= today][:7]:
+        codes, temperatures, rain = zip(*days[day])
+        # Even an hour of fog or rain is worth saying; without them, the sky of most of the day
+        sky = max(codes) if max(codes) >= 45 else mode(codes)
+        rows.append((day, sky, min(temperatures), max(temperatures), f"{round(sum(rain), 1):g} mm"))
+    return _report(place, now, rows)
+
+
+async def fetch_weather_report(location: str):
+    """Italian weather report for a city name, or None when the city is not found."""
+    async with web_client(timeout=2) as client:  # short: a silent service must leave time for the next
+        place = await _find_place(client, location)
+        if not place:
+            return None
+        try:
+            return await _open_meteo(client, place)
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"Open-Meteo, {location}: {e!r}")
+            return await _met_norway(client, place)
+
+
+def _report_key(location):
+    # With the date: a report made before midnight calls "domani" what is now today
+    return f"{date.today()} {location.strip().lower()}"
+
+
+def cached_report(location: str):
+    return cache_manager.get(CacheType.WEATHER, _report_key(location))
+
+
+async def weather_report(location: str):
+    """The report of a city, fetched at most every half hour; None when there is none."""
+    report = cached_report(location)
     if not report:
         try:
-            report = await fetch_weather_report(location)
+            report = await asyncio.wait_for(fetch_weather_report(location), MAX_S)
         except Exception as e:
-            logger.bind(tag=TAG).error(f"Open-Meteo error for {location}: {e}")
-            report = None
-        if not report:
-            return ActionResponse(Action.REQLLM, f"Non trovo il meteo di {location} in questo momento.", None)
-        cache_manager.set(CacheType.WEATHER, cache_key, report)
+            logger.bind(tag=TAG).error(f"No weather for {location}: {e!r}")
+        if report:
+            cache_manager.set(CacheType.WEATHER, _report_key(location), report, ttl=30 * 60)
+    return report
+
+
+@register_function("get_weather", GET_WEATHER_FUNCTION_DESC, ToolType.SYSTEM_CTL)
+async def get_weather(conn: "ConnectionHandler", location: str = None):
+    # The console's "Città" (plugins.get_weather.default_location) is where the board is
+    location = location or conn.config.get("plugins", {}).get("get_weather", {}).get("default_location") or "Roma"
+    report = await weather_report(location) or f"Non trovo il meteo di {location} in questo momento."
     return ActionResponse(Action.REQLLM, report, None)
