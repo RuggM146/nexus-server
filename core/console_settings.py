@@ -3,8 +3,9 @@
 Render Free wipes the disk at every spin-down, restart and deploy. The console
 writes the few values it edits (personality prompt, LLM model/temperature/max
 tokens, TTS voice) to data/console.yaml and, when GITHUB_TOKEN is set, commits
-that file to the repository: Render redeploys on the push, so every later
-instance starts with it (config_loader merges it over data/.config.yaml).
+that file to the repository. The commit does not redeploy ("[skip render]"), so a
+save never cuts a conversation: every start fetches the file (fetch_settings) and
+config_loader merges it over data/.config.yaml.
 
 API keys are never written here: the repository is public.
 """
@@ -53,17 +54,21 @@ def extract_settings(config: dict) -> dict:
 
 TOOL_CATALOG = [
     {"id": "get_weather", "name": "Meteo",
-     "description": "«Che tempo fa domani?» Oggi e i prossimi 7 giorni, per la città della scheda o qualsiasi altra (Open-Meteo)."},
+     "description": "«Che tempo fa domani?» Oggi e i prossimi 7 giorni, per la città della scheda o qualsiasi altra (Open-Meteo o MET Norway)."},
     {"id": "play_radio", "name": "Radio",
-     "description": "«Metti Radio Deejay», «accendi la radio». Le radio italiane e del mondo (Radio Browser). Si ferma con il tasto centrale K2."},
+     "description": "«Metti Radio Deejay», «accendi la radio», «metti il suono della pioggia». Le radio italiane e del mondo (Radio Browser), più pioggia, mare e rumore bianco. Si ferma con il tasto centrale K2."},
+    {"id": "play_podcast", "name": "Podcast",
+     "description": "«Metti l'ultima puntata del podcast Indagini». La più recente, o quella di cui dici il titolo (elenco di Apple Podcasts). Si ferma con il tasto centrale K2."},
     {"id": "get_news", "name": "Notizie",
      "description": "«Che notizie ci sono?», «novità dello sport». Le ultime dell'ANSA: principali, mondo, politica, economia, cronaca, sport, tecnologia, cultura."},
+    {"id": "get_football", "name": "Calcio",
+     "description": "«Quando gioca la Roma?», «classifica di Serie A». Partite, risultati e classifiche: Serie A e B, Coppa Italia, coppe europee e nazionali (ESPN)."},
+    {"id": "convert_currency", "name": "Cambio valute",
+     "description": "«Quanto sono 50 dollari in euro?» Il cambio ufficiale del giorno (Banca centrale europea)."},
     {"id": "web_search", "name": "Ricerca sul web", "needs": "TAVILY_API_KEY",
      "description": "«Cerca su internet…». Risultati recenti dal web (Tavily, 1000 ricerche gratis al mese)."},
     {"id": "nuova_conversazione", "name": "Nuova conversazione",
      "description": "«Nuova conversazione», «ricominciamo». Archivia la chat e riparte da zero."},
-    {"id": "play_music", "name": "Musica dal server",
-     "description": "«Metti una canzone». I file della cartella music del server: oggi solo tre brani cinesi di esempio."},
 ]
 
 
@@ -136,13 +141,20 @@ def italian_phonemes(text: str) -> str:
 # public) until the board it was meant for collects it, then dropped.
 pending_wifi: dict = {}
 last_device_id = None  # board that last checked in: the Wi-Fi goes to it only
+board_state = {"version": None, "last_seen": None, "sd": None}  # what it said then, for the console
+
+# How easily the wake word wakes the board, from 1 (rarely) to 5 (easily), as the board needs it:
+# the lowest score of its general model, in %, and the lowest probability of the model trained
+# for "nexus" (firmware 2.8.0). The general model gives "nexus" very low scores.
+WAKE_THRESHOLDS = {1: 20, 2: 15, 3: 10, 4: 6, 5: 3}
+WAKE_CUTOFFS = {1: 98, 2: 95, 3: 90, 4: 80, 5: 65}
 
 
-def wake_word_error(wake_word, threshold):
+def wake_word_error(wake_word, sensitivity):
     if not isinstance(wake_word, str) or not WAKE_WORD_RE.match(wake_word):
         return "La wake word deve avere da 1 a 5 parole, solo lettere senza accenti."
-    if not isinstance(threshold, int) or not 1 <= threshold <= 50:
-        return "La soglia deve essere un numero intero tra 1 e 50."
+    if not isinstance(sensitivity, int) or sensitivity not in WAKE_CUTOFFS:
+        return "La sensibilità deve essere un numero da 1 a 5."
     return None
 
 
@@ -160,17 +172,60 @@ def wifi_error(ssid, password):
     return None
 
 
+def board_seen(version=None, songs=None):
+    """The board has just called: a version check also tells its firmware and its songs (-1: no card)."""
+    board_state["last_seen"] = int(time.time())
+    if version:
+        board_state["version"] = str(version)[:20]
+        board_state["sd"] = {"present": songs >= 0, "songs": max(songs, 0)} if isinstance(songs, int) else None
+
+
 def device_settings_for(config: dict, device_id) -> dict:
     """The "nexus" block of the version-check reply for this device."""
     global last_device_id
     last_device_id = device_id
-    nexus = dict(config.get("nexus_device") or {})
-    if nexus.get("wake_word"):
-        nexus["wake_phonemes"] = italian_phonemes(nexus["wake_word"])
+    nexus = {}
+    device = config.get("nexus_device") or {}
+    if wake_word := device.get("wake_word"):
+        level = device.get("wake_sensitivity", 3)
+        nexus = {"wake_word": wake_word, "wake_phonemes": italian_phonemes(wake_word),
+                 "wake_threshold": 2 if wake_word == "nexus" else WAKE_THRESHOLDS[level],
+                 "wake_cutoff": WAKE_CUTOFFS[level]}
     if pending_wifi.get("device_id") == device_id and "password" in pending_wifi:
         nexus["wifi"] = {"ssid": pending_wifi["ssid"], "password": pending_wifi.pop("password")}
         pending_wifi["delivered_at"] = time.strftime("%H:%M")
     return nexus
+
+
+def _github(timeout):
+    """The address of data/console.yaml on GitHub, its branch and a session, or None without a token."""
+    token = os.environ.get("GITHUB_TOKEN")
+    if not token:
+        return None
+    repo = os.environ.get("GITHUB_REPO", "RuggM146/nexus-server")
+    return f"{GITHUB_API}/repos/{repo}/contents/{SETTINGS_FILE}", os.environ.get("GITHUB_BRANCH", "main"), \
+        aiohttp.ClientSession(headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }, timeout=aiohttp.ClientTimeout(total=timeout))
+
+
+async def fetch_settings():
+    """At start-up, before the configuration is read: the settings saved after the last deploy."""
+    if not (github := _github(timeout=10)):
+        return
+    url, branch, session = github
+    async with session, session.get(url, params={"ref": branch}) as res:
+        if res.status == 404:
+            return  # nothing saved yet
+        if res.status != 200:
+            raise RuntimeError(f"GitHub answered {res.status}")
+        text = base64.b64decode((await res.json())["content"]).decode("utf-8")
+    if not isinstance(yaml.safe_load(text), dict):
+        raise RuntimeError("the saved settings are not valid")
+    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 async def save_settings(config: dict) -> bool:
@@ -184,20 +239,10 @@ async def save_settings(config: dict) -> bool:
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         f.write(text)
 
-    token = os.environ.get("GITHUB_TOKEN")
-    if not token:
+    if not (github := _github(timeout=20)):
         return False
-    repo = os.environ.get("GITHUB_REPO", "RuggM146/nexus-server")
-    branch = os.environ.get("GITHUB_BRANCH", "main")
-    url = f"{GITHUB_API}/repos/{repo}/contents/{SETTINGS_FILE}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-    async with aiohttp.ClientSession(
-        headers=headers, timeout=aiohttp.ClientTimeout(total=20)
-    ) as session:
+    url, branch, session = github
+    async with session:
         async with session.get(url, params={"ref": branch}) as res:
             if res.status == 404:
                 current = None  # first save
@@ -206,9 +251,9 @@ async def save_settings(config: dict) -> bool:
             else:
                 raise RuntimeError(f"GitHub ha risposto {res.status} leggendo {SETTINGS_FILE}")
         if current and base64.b64decode(current["content"]).decode("utf-8") == text:
-            return True  # unchanged: no commit, no redeploy
+            return True  # unchanged: no commit
         body = {
-            "message": "Console: save assistant settings",
+            "message": "Console: save assistant settings [skip render]",
             "content": base64.b64encode(text.encode("utf-8")).decode("ascii"),
             "branch": branch,
         }

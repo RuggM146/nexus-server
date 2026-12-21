@@ -2,1327 +2,1100 @@
 <html lang="it">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Nexus | Console di Gestione</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0e4a34">
+    <title>Nexus</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8.5' pathLength='7' fill='none' stroke='%2312915f' stroke-width='5' stroke-linecap='round' stroke-dasharray='0 1'/%3E%3C/svg%3E">
     <style>
+        /* Set like a printed dialogue: who speaks in the margin, the words beside it. Serif is what is
+           said (italic when you say it), sans is the panel. The one accent is the green of the board's
+           ring when it speaks. */
         :root {
-            --bg-base: #0a0d14;
-            --bg-surface: #111622;
-            --bg-card: rgba(23, 31, 46, 0.7);
-            --border-color: rgba(255, 255, 255, 0.08);
-            --border-active: rgba(99, 102, 241, 0.5);
-            --primary: #6366f1;
-            --primary-glow: rgba(99, 102, 241, 0.35);
-            --primary-hover: #4f46e5;
-            --accent: #06b6d4;
-            --accent-glow: rgba(6, 182, 212, 0.3);
-            --success: #10b981;
-            --warning: #f59e0b;
-            --danger: #ef4444;
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --text-dim: #64748b;
-            --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
-            --font-mono: 'JetBrains Mono', monospace;
+            color-scheme: light dark;
+            --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "URW Palladio L", "Noto Serif", Georgia, serif;
+            --sans: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            --page: #fff;
+            --field: #fff;
+            --tint: #e8f2ed;
+            --ink: #14201a;
+            --soft: #47564e;
+            --line: #d3dcd7;
+            --edge: #75857c;
+            --accent: #0c6b47;
+            --accent-hover: #095537;
+            --on-accent: #fff;
+            --alert: #a62c1b;
+            --spine: #0e4a34;
+            --spine-ink: #c6dcd2;
+            --lit: #7df0b8;
         }
 
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-        }
-
-        body {
-            background-color: var(--bg-base);
-            color: var(--text-main);
-            font-family: var(--font-sans);
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            background-image: 
-                radial-gradient(ellipse 80% 50% at 50% -20%, rgba(99, 102, 241, 0.15), transparent 70%),
-                radial-gradient(ellipse 60% 40% at 85% 90%, rgba(6, 182, 212, 0.1), transparent 60%);
-            background-attachment: fixed;
-        }
-
-        /* Header */
-        header {
-            background: rgba(17, 22, 34, 0.85);
-            backdrop-filter: blur(16px);
-            border-bottom: 1px solid var(--border-color);
-            position: sticky;
-            top: 0;
-            z-index: 50;
-            padding: 0.85rem 2rem;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-        }
-
-        .brand {
-            display: flex;
-            align-items: center;
-            gap: 0.85rem;
-            text-decoration: none;
-            color: var(--text-main);
-        }
-
-        .brand-logo {
-            width: 38px;
-            height: 38px;
-            border-radius: 10px;
-            background: linear-gradient(135deg, var(--primary), var(--accent));
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 0 15px var(--primary-glow);
-            font-size: 1.25rem;
-        }
-
-        .brand-title {
-            font-weight: 700;
-            font-size: 1.2rem;
-            letter-spacing: -0.02em;
-        }
-
-        .brand-badge {
-            font-size: 0.7rem;
-            font-weight: 600;
-            background: rgba(99, 102, 241, 0.2);
-            color: #a5b4fc;
-            padding: 0.15rem 0.5rem;
-            border-radius: 999px;
-            border: 1px solid rgba(99, 102, 241, 0.3);
-            text-transform: uppercase;
-        }
-
-        .device-pill {
-            display: flex;
-            align-items: center;
-            gap: 0.6rem;
-            background: var(--bg-card);
-            border: 1px solid var(--border-color);
-            padding: 0.45rem 1rem;
-            border-radius: 999px;
-            font-size: 0.85rem;
-        }
-
-        .status-dot {
-            width: 9px;
-            height: 9px;
-            border-radius: 50%;
-            background: var(--success);
-            box-shadow: 0 0 10px var(--success);
-            animation: pulse 2s infinite;
-        }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 1; transform: scale(1); }
-            50% { opacity: 0.6; transform: scale(0.9); }
-        }
-
-        /* Container & Navigation */
-        .app-container {
-            flex: 1;
-            max-width: 1300px;
-            width: 100%;
-            margin: 0 auto;
-            padding: 2rem;
-            display: flex;
-            flex-direction: column;
-            gap: 1.75rem;
-        }
-
-        .nav-tabs {
-            display: flex;
-            gap: 0.5rem;
-            background: var(--bg-surface);
-            padding: 0.35rem;
-            border-radius: 14px;
-            border: 1px solid var(--border-color);
-            overflow-x: auto;
-        }
-
-        .nav-tab {
-            display: flex;
-            align-items: center;
-            gap: 0.6rem;
-            padding: 0.65rem 1.25rem;
-            border-radius: 10px;
-            background: transparent;
-            border: none;
-            color: var(--text-muted);
-            font-family: inherit;
-            font-weight: 500;
-            font-size: 0.9rem;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            white-space: nowrap;
-        }
-
-        .nav-tab:hover {
-            color: var(--text-main);
-            background: rgba(255, 255, 255, 0.04);
-        }
-
-        .nav-tab.active {
-            color: var(--text-main);
-            background: var(--primary);
-            box-shadow: 0 4px 15px var(--primary-glow);
-            font-weight: 600;
-        }
-
-        /* Content Sections */
-        .tab-panel {
-            display: none;
-            animation: fadeIn 0.25s ease;
-        }
-
-        .tab-panel.active {
-            display: block;
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(6px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        .grid-2 {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-            gap: 1.5rem;
-        }
-
-        .card {
-            background: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: 18px;
-            padding: 1.75rem;
-            backdrop-filter: blur(12px);
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
-            display: flex;
-            flex-direction: column;
-            gap: 1.25rem;
-        }
-
-        .card-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding-bottom: 0.75rem;
-            border-bottom: 1px solid var(--border-color);
-        }
-
-        .card-title {
-            font-size: 1.15rem;
-            font-weight: 700;
-            display: flex;
-            align-items: center;
-            gap: 0.6rem;
-        }
-
-        .card-subtitle {
-            font-size: 0.85rem;
-            color: var(--text-muted);
-            line-height: 1.4;
-        }
-
-        /* Forms & Inputs */
-        .form-group {
-            display: flex;
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-
-        label {
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: var(--text-muted);
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-        }
-
-        input[type="text"], input[type="password"], select, textarea {
-            background: rgba(10, 13, 20, 0.85);
-            border: 1px solid var(--border-color);
-            border-radius: 10px;
-            padding: 0.75rem 1rem;
-            color: var(--text-main);
-            font-family: inherit;
-            font-size: 0.95rem;
-            transition: all 0.2s ease;
-            width: 100%;
-        }
-
-        textarea {
-            font-family: var(--font-mono);
-            font-size: 0.88rem;
-            line-height: 1.5;
-            resize: vertical;
-            min-height: 220px;
-        }
-
-        input:focus, select:focus, textarea:focus {
-            outline: none;
-            border-color: var(--primary);
-            box-shadow: 0 0 0 3px var(--primary-glow);
-        }
-
-        .range-container {
-            display: flex;
-            align-items: center;
-            gap: 1rem;
-        }
-
-        input[type="range"] {
-            flex: 1;
-            accent-color: var(--primary);
-            cursor: pointer;
-        }
-
-        .range-val {
-            font-family: var(--font-mono);
-            font-weight: 600;
-            background: var(--bg-surface);
-            padding: 0.25rem 0.6rem;
-            border-radius: 6px;
-            border: 1px solid var(--border-color);
-            min-width: 48px;
-            text-align: center;
-        }
-
-        /* Buttons */
-        .btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.5rem;
-            padding: 0.75rem 1.4rem;
-            border-radius: 10px;
-            font-family: inherit;
-            font-weight: 600;
-            font-size: 0.9rem;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            border: none;
-        }
-
-        .btn-primary {
-            background: linear-gradient(135deg, var(--primary), var(--primary-hover));
-            color: white;
-            box-shadow: 0 4px 15px var(--primary-glow);
-        }
-
-        .btn-primary:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 6px 20px var(--primary-glow);
-        }
-
-        .btn-secondary {
-            background: rgba(255, 255, 255, 0.06);
-            color: var(--text-main);
-            border: 1px solid var(--border-color);
-        }
-
-        .btn-secondary:hover {
-            background: rgba(255, 255, 255, 0.1);
-        }
-
-        .btn-group {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-        }
-
-        /* Preset Chips */
-        .preset-chips {
-            display: flex;
-            gap: 0.5rem;
-            flex-wrap: wrap;
-            margin-bottom: 0.5rem;
-        }
-
-        .chip {
-            font-size: 0.8rem;
-            padding: 0.35rem 0.75rem;
-            border-radius: 999px;
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid var(--border-color);
-            color: var(--text-muted);
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .chip:hover {
-            background: rgba(99, 102, 241, 0.15);
-            color: var(--text-main);
-            border-color: var(--primary);
-        }
-
-        /* Hardware Key Mappings */
-        .hardware-key-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 1rem;
-        }
-
-        .key-card {
-            background: rgba(10, 13, 20, 0.7);
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 1.25rem;
-            display: flex;
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-
-        .key-badge {
-            align-self: flex-start;
-            font-family: var(--font-mono);
-            font-weight: 700;
-            font-size: 0.8rem;
-            padding: 0.25rem 0.6rem;
-            border-radius: 6px;
-            background: rgba(6, 182, 212, 0.15);
-            color: var(--accent);
-            border: 1px solid var(--accent-glow);
-        }
-
-        .key-name {
-            font-weight: 700;
-            font-size: 1rem;
-        }
-
-        .key-desc {
-            font-size: 0.82rem;
-            color: var(--text-muted);
-            line-height: 1.4;
-        }
-
-        /* Chat feed */
-        .chat-container {
-            display: flex;
-            flex-direction: column;
-            height: 520px;
-            border: 1px solid var(--border-color);
-            border-radius: 14px;
-            overflow: hidden;
-            background: rgba(10, 13, 20, 0.7);
-        }
-
-        .chat-feed {
-            flex: 1;
-            overflow-y: auto;
-            padding: 1.25rem;
-            display: flex;
-            flex-direction: column;
-            gap: 1rem;
-        }
-
-        .chat-msg {
-            display: flex;
-            flex-direction: column;
-            max-width: 82%;
-            gap: 0.25rem;
-        }
-
-        .chat-msg.user {
-            align-self: flex-end;
-        }
-
-        .chat-msg.assistant {
-            align-self: flex-start;
-        }
-
-        .msg-bubble {
-            padding: 0.85rem 1.15rem;
-            border-radius: 14px;
-            font-size: 0.92rem;
-            line-height: 1.5;
-        }
-
-        .chat-msg.user .msg-bubble {
-            background: var(--primary);
-            color: white;
-            border-bottom-right-radius: 2px;
-        }
-
-        .chat-msg.assistant .msg-bubble {
-            background: var(--bg-surface);
-            border: 1px solid var(--border-color);
-            color: var(--text-main);
-            border-bottom-left-radius: 2px;
-        }
-
-        .msg-meta {
-            font-size: 0.72rem;
-            color: var(--text-dim);
-            padding: 0 0.35rem;
-        }
-
-        .chat-input-bar {
-            display: flex;
-            gap: 0.75rem;
-            padding: 0.85rem;
-            background: var(--bg-surface);
-            border-top: 1px solid var(--border-color);
-        }
-
-        /* Toast Notifications */
-        .toast {
-            position: fixed;
-            bottom: 2rem;
-            right: 2rem;
-            background: var(--bg-surface);
-            border: 1px solid var(--success);
-            color: var(--text-main);
-            padding: 0.85rem 1.5rem;
-            border-radius: 12px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            z-index: 100;
-            transform: translateY(100px);
-            opacity: 0;
-            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-
-        .toast.show {
-            transform: translateY(0);
-            opacity: 1;
-        }
-    </style>
-</head>
-<body>
-
-    <!-- Header -->
-    <header>
-        <div class="brand">
-            <div class="brand-logo">🤖</div>
-            <div>
-                <span class="brand-title">Nexus</span>
-                <span class="brand-badge">Gemini &bull; Groq &bull; Edge TTS</span>
-            </div>
-        </div>
-
-        <div class="device-pill" id="deviceStatusPill">
-            <div class="status-dot"></div>
-            <span>Dispositivo: <strong>Waveshare ESP32-S3</strong></span>
-            <span style="color: var(--text-dim);">|</span>
-            <span id="macDisplay" style="font-family: var(--font-mono); font-size: 0.8rem;">90:70:69:eb:12:60</span>
-        </div>
-    </header>
-
-    <!-- Main Container -->
-    <div class="app-container">
-
-        <!-- Navigation Tabs -->
-        <nav class="nav-tabs">
-            <button class="nav-tab active" onclick="switchTab('tab-persona')">🎭 Personaggio &amp; Prompt</button>
-            <button class="nav-tab" onclick="switchTab('tab-ai')">⚡ Modelli AI &amp; Voce</button>
-            <button class="nav-tab" onclick="switchTab('tab-mcp')">🧩 Strumenti</button>
-            <button class="nav-tab" onclick="switchTab('tab-hardware')">📟 Mappa Tasti &amp; Wake Word</button>
-            <button class="nav-tab" onclick="switchTab('tab-chat')">💬 Chat &amp; Log dal Vivo</button>
-        </nav>
-
-        <!-- TAB 1: PERSONAGGIO & PROMPT -->
-        <div id="tab-persona" class="tab-panel active">
-            <div class="grid-2">
-                <div class="card">
-                    <div class="card-header">
-                        <div>
-                            <div class="card-title">🎭 Identità dell'Assistente</div>
-                            <div class="card-subtitle">Personalizza il nome, il comportamento e le risposte del tuo assistente vocale.</div>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Preset Rapidi</label>
-                        <div class="preset-chips">
-                            <span class="chip" onclick="applyPreset('socrate')">🏛️ Socrate</span>
-                            <span class="chip" onclick="applyPreset('platone')">📜 Platone</span>
-                            <span class="chip" onclick="applyPreset('jarvis')">🚀 Jarvis</span>
-                            <span class="chip" onclick="applyPreset('maggiordomo')">🎩 Maggiordomo</span>
-                            <span class="chip" onclick="applyPreset('amichevole')">✨ Amichevole</span>
-                            <span class="chip" onclick="applyPreset('conciso')">🎯 Conciso</span>
-                            <span class="chip" onclick="applyPreset('base')">🤖 Base (nessun personaggio)</span>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Personalità (chi è e come risponde; le regole vocali si aggiungono da sole)</label>
-                        <textarea id="systemPromptText" spellcheck="false" placeholder="Caricamento prompt in corso..."></textarea>
-                    </div>
-
-                    <div class="btn-group">
-                        <button class="btn btn-primary" onclick="savePrompt()">💾 Salva Modifiche Personaggio</button>
-                        <button class="btn btn-secondary" onclick="loadPrompt()">🔄 Ripristina</button>
-                    </div>
-                </div>
-
-                <div class="card">
-                    <div class="card-header">
-                        <div>
-                            <div class="card-title">📋 Regole Vocali Attive</div>
-                            <div class="card-subtitle">Vincoli per mantenere risposte fluide e naturali sullo speaker.</div>
-                        </div>
-                    </div>
-
-                    <div style="display: flex; flex-direction: column; gap: 1rem; font-size: 0.9rem; line-height: 1.6; color: var(--text-muted);">
-                        <div style="background: rgba(99, 102, 241, 0.08); padding: 1rem; border-radius: 12px; border: 1px solid var(--border-color);">
-                            <strong style="color: var(--text-main);">1. Diretto al Punto:</strong> La prima frase risponde subito alla richiesta senza convenevoli lunghi o preamble burocratici.
-                        </div>
-                        <div style="background: rgba(6, 182, 212, 0.08); padding: 1rem; border-radius: 12px; border: 1px solid var(--border-color);">
-                            <strong style="color: var(--text-main);">2. Tolleranza Errori ASR:</strong> Se il microfono trascrive parole quasi omofone, l'IA deduce l'intento reale senza mai correggere la pronuncia.
-                        </div>
-                        <div style="background: rgba(16, 185, 129, 0.08); padding: 1rem; border-radius: 12px; border: 1px solid var(--border-color);">
-                            <strong style="color: var(--text-main);">3. No Markdown sullo Speaker:</strong> Nessun grassetto `**`, nessun elenco puntato `*` o blocchi di codice ````, per evitare che il sintetizzatore legga simboli strani.
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- TAB 2: MODELLI AI & VOCE -->
-        <div id="tab-ai" class="tab-panel">
-            <div class="grid-2">
-                <div class="card">
-                    <div class="card-header">
-                        <div>
-                            <div class="card-title">🧠 Intelligenza Artificiale (Gemini)</div>
-                            <div class="card-subtitle">Modello di linguaggio naturale con latenza minima e alta precisione.</div>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Modello LLM</label>
-                        <select id="llmModelSelect">
-                            <option value="gemini-flash-lite-latest" selected>Gemini Flash-Lite (più veloce - consigliato)</option>
-                            <option value="gemini-flash-latest">Gemini Flash (più capace, più lento)</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label>
-                            <span>Temperatura (Creatività vs Precisione)</span>
-                            <span class="range-val" id="tempDisplay">0.7</span>
-                        </label>
-                        <div class="range-container">
-                            <input type="range" id="tempSlider" min="0" max="1" step="0.05" value="0.7" oninput="document.getElementById('tempDisplay').textContent = this.value">
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Max Token Risposta</label>
-                        <input type="text" id="maxTokensInput" value="300">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Chiave API Gemini (vale fino al riavvio: quella permanente va su Render come GEMINI_API_KEY)</label>
-                        <input type="password" id="sfApiKeyInput" placeholder="AIza...">
-                    </div>
-
-                    <button class="btn btn-primary" onclick="saveAIConfig()">💾 Salva Configurazione AI</button>
-                </div>
-
-                <div class="card">
-                    <div class="card-header">
-                        <div>
-                            <div class="card-title">🎙️ Voce &amp; Riconoscimento Vocale</div>
-                            <div class="card-subtitle">Edge TTS per la voce italiana e Groq Whisper per la trascrizione.</div>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Voce (Edge TTS)</label>
-                        <select id="ttsVoiceSelect">
-                            <optgroup label="Italiane">
-                                <option value="it-IT-DiegoNeural">Diego (maschile)</option>
-                                <option value="it-IT-IsabellaNeural" selected>Isabella (femminile)</option>
-                            </optgroup>
-                            <optgroup label="Multilingue: parlano italiano, con un leggero accento">
-                                <option value="en-US-AndrewMultilingualNeural">Andrew (maschile, caldo)</option>
-                                <option value="en-US-BrianMultilingualNeural">Brian (maschile)</option>
-                                <option value="en-AU-WilliamMultilingualNeural">William (maschile)</option>
-                                <option value="ko-KR-HyunsuMultilingualNeural">Hyunsu (maschile)</option>
-                                <option value="en-US-AvaMultilingualNeural">Ava (femminile)</option>
-                                <option value="en-US-EmmaMultilingualNeural">Emma (femminile)</option>
-                            </optgroup>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Tono</label>
-                        <select id="ttsToneSelect">
-                            <option value="0,0">Naturale</option>
-                            <option value="-8,-8">Grave (più basso e un po' più lento)</option>
-                            <option value="-15,-15">Severo e lento</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Modello Riconoscimento Vocale (ASR)</label>
-                        <input type="text" value="whisper-large-v3 (Groq), lingua: italiano" disabled style="opacity: 0.7;">
-                    </div>
-
-                    <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); padding: 1rem; border-radius: 12px; margin-top: 1rem;">
-                        <div style="color: var(--success); font-weight: 700; font-size: 0.9rem; margin-bottom: 0.25rem;">⚡ Zero Latenza Cloud</div>
-                        <div style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4;">
-                            Groq Whisper trascrive l'audio nel cloud, senza appesantire la RAM del server.
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- TAB 3: STRUMENTI MCP -->
-        <div id="tab-mcp" class="tab-panel">
-            <div class="card">
-                <div class="card-header">
-                    <div>
-                        <div class="card-title">🧩 Catalogo Strumenti</div>
-                        <div class="card-subtitle">Scegli cosa sa fare l'assistente. Vale dalla prossima conversazione.</div>
-                    </div>
-                    <button class="btn btn-primary" onclick="saveTools()">💾 Salva Strumenti</button>
-                </div>
-                <div id="toolCatalog" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
-            </div>
-
-            <div class="card" style="margin-top: 1.5rem;">
-                <div class="card-header">
-                    <div>
-                        <div class="card-title">🔌 Avanzato: server MCP esterni</div>
-                        <div class="card-subtitle">Per chi sa cosa sta facendo: server di strumenti esterni (Model Context Protocol). Oggi nessuno è attivo, il testo qui sotto è solo un esempio.</div>
-                    </div>
-                    <button class="btn btn-secondary" onclick="loadMCPConfig()">🔄 Ricarica MCP</button>
-                </div>
-
-                <div class="form-group">
-                    <label>Configurazione Server MCP (.mcp_server_settings.json)</label>
-                    <textarea id="mcpConfigText" style="min-height: 260px;" spellcheck="false"></textarea>
-                </div>
-
-                <div class="btn-group">
-                    <button class="btn btn-primary" onclick="saveMCPConfig()">💾 Salva e Attiva Server MCP</button>
-                </div>
-            </div>
-        </div>
-
-        <!-- TAB 4: MAPPA TASTI & HARDWARE -->
-        <div id="tab-hardware" class="tab-panel">
-            <div class="card">
-                <div class="card-header">
-                    <div>
-                        <div class="card-title">📟 Mappa Pulsanti &amp; Funzioni Hardware</div>
-                        <div class="card-subtitle">Configurazione dei tasti fisici sulla scheda Waveshare ESP32-S3 Audio Board.</div>
-                    </div>
-                </div>
-
-                <div class="hardware-key-grid">
-                    <div class="key-card">
-                        <span class="key-badge">Tasto K2 (EXIO 10)</span>
-                        <div class="key-name">🎙️ Parla / Stop</div>
-                        <div class="key-desc">Un click avvia la conversazione senza wake word; un altro click la ferma.</div>
-                    </div>
-
-                    <div class="key-card">
-                        <span class="key-badge">Tasto K1 (EXIO 9)</span>
-                        <div class="key-name">🔊 Volume + (Positivo)</div>
-                        <div class="key-desc">Alza il volume del 10%: suona un "pop" al nuovo livello e l'anello di LED mostra il volume per un secondo e mezzo.</div>
-                    </div>
-
-                    <div class="key-card">
-                        <span class="key-badge">Tasto K3 (EXIO 11)</span>
-                        <div class="key-name">🔉 Volume - (Negativo)</div>
-                        <div class="key-desc">Abbassa il volume del 10%, con lo stesso "pop" e la barra sui LED.</div>
-                    </div>
-
-                    <div class="key-card">
-                        <span class="key-badge">Tasto BOOT (GPIO 0)</span>
-                        <div class="key-name">🔄 Parla / Wi-Fi</div>
-                        <div class="key-desc">Un click fa come K2. Premuto mentre la scheda si accende, apre l'Access Point <code>Nexus-XXXX</code> (IP <code>192.168.4.1</code>) per cambiare rete Wi-Fi.</div>
-                    </div>
-                </div>
-
-                <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid var(--border-active); padding: 1.25rem; border-radius: 14px; margin-top: 1rem;">
-                    <div style="font-weight: 700; margin-bottom: 0.35rem; color: #a5b4fc;">🗣️ Dopo ogni risposta</div>
-                    <div style="color: var(--text-muted); font-size: 0.9rem; line-height: 1.5;">
-                        La scheda resta in ascolto <strong>8 secondi</strong> se la risposta finiva con una domanda, <strong>4</strong> altrimenti: se parli continua la conversazione, se no torna in attesa della wake word. La chat si ricorda quello che vi siete detti finché non passa un'ora di silenzio o cambi personalità. Per chiudere subito: <strong>"basta"</strong>, <strong>"stop"</strong>, <strong>"spegniti"</strong>.
-                    </div>
-                </div>
-            </div>
-
-            <div class="grid-2" style="margin-top: 1.5rem;">
-                <div class="card">
-                    <div class="card-header">
-                        <div>
-                            <div class="card-title">🗣️ Wake Word</div>
-                            <div class="card-subtitle">La scheda la riceve entro 10 minuti, quando è in attesa, e si riavvia da sola per applicarla.</div>
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label>Parole senza accenti, per esempio «ehi socrate»: la scheda le riconosce dette all'italiana e all'inglese</label>
-                        <input type="text" id="wakeWordInput" placeholder="hey nexus">
-                    </div>
-                    <div class="form-group">
-                        <label>
-                            <span>Soglia (più bassa = la sente più facilmente, ma si sveglia anche per sbaglio)</span>
-                            <span class="range-val" id="wakeThresholdDisplay">15</span>
-                        </label>
-                        <div class="range-container">
-                            <input type="range" id="wakeThresholdSlider" min="1" max="50" step="1" value="15" oninput="document.getElementById('wakeThresholdDisplay').textContent = this.value">
-                        </div>
-                    </div>
-                    <button class="btn btn-primary" onclick="saveWakeWord()">💾 Salva Wake Word</button>
-                </div>
-
-                <div class="card">
-                    <div class="card-header">
-                        <div>
-                            <div class="card-title">📶 Nuova Rete Wi-Fi</div>
-                            <div class="card-subtitle">Si aggiunge a quelle che la scheda conosce già: al prossimo avvio si collega a quella che trova. Va inviata mentre la scheda è ancora connessa.</div>
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label>Nome della rete (SSID)</label>
-                        <input type="text" id="wifiSsidInput" autocomplete="off">
-                    </div>
-                    <div class="form-group">
-                        <label>Password (resta solo in memoria finché la scheda la riceve, poi viene cancellata)</label>
-                        <input type="password" id="wifiPasswordInput" autocomplete="new-password">
-                    </div>
-                    <button class="btn btn-primary" onclick="sendWifi()">📤 Invia alla scheda</button>
-                    <div id="wifiStatus" style="color: var(--text-muted); font-size: 0.85rem; margin-top: 0.75rem;"></div>
-                </div>
-            </div>
-
-            <div class="card" style="margin-top: 1.5rem;">
-                <div class="card-header">
-                    <div>
-                        <div class="card-title">📍 Città</div>
-                        <div class="card-subtitle">Dove si trova la scheda: l'assistente la usa per il meteo («che tempo fa?») e la conosce già quando gli parli.</div>
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label>Nome della città</label>
-                    <input type="text" id="cityInput" placeholder="Roma">
-                </div>
-                <button class="btn btn-primary" onclick="saveCity()">💾 Salva Città</button>
-            </div>
-        </div>
-
-        <!-- TAB 5: CHAT & LOG DAL VIVO -->
-        <div id="tab-chat" class="tab-panel">
-            <div class="card">
-                <div class="card-header">
-                    <div>
-                        <div class="card-title">💬 Monitor Conversazioni &amp; Test Web</div>
-                        <div class="card-subtitle">Trascrizioni audio in tempo reale dalla scheda e chat di collaudo dal browser.</div>
-                    </div>
-                    <button class="btn btn-secondary" onclick="refreshChatHistory()">🔄 Aggiorna Log</button>
-                </div>
-
-                <div class="chat-container">
-                    <div class="chat-feed" id="chatFeed">
-                        <div class="chat-msg assistant">
-                            <div class="msg-bubble">
-                                Salve! Sono pronto ad ascoltarti dalla scheda fisica o tramite questo pannello. Come posso aiutarti oggi?
-                            </div>
-                            <div class="msg-meta">Sistema &bull; Avviato</div>
-                        </div>
-                    </div>
-
-                    <div class="chat-input-bar">
-                        <input type="text" id="chatInput" placeholder="Digita un messaggio di test per parlare con l'assistente..." onkeydown="if(event.key === 'Enter') sendWebChat()">
-                        <button class="btn btn-primary" onclick="sendWebChat()">Invia</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="card" style="margin-top: 1.5rem;">
-                <div class="card-header">
-                    <div>
-                        <div class="card-title">🗂️ Conversazioni della scheda</div>
-                        <div class="card-subtitle">Una conversazione si chiude dopo un'ora di silenzio, cambiando personalità o dicendo «nuova conversazione». Restano qui fino al prossimo riavvio del server: scaricale per tenerle.</div>
-                    </div>
-                    <div style="display: flex; gap: 0.5rem;">
-                        <button class="btn btn-secondary" onclick="loadChats()">🔄 Aggiorna</button>
-                        <button class="btn btn-primary" onclick="downloadChats()">⬇️ Scarica</button>
-                    </div>
-                </div>
-                <div id="chatArchive" style="display: flex; flex-direction: column; gap: 0.5rem;"></div>
-            </div>
-        </div>
-
-    </div>
-
-    <!-- Toast Notification -->
-    <div id="toast" class="toast">
-        <span id="toastIcon">✅</span>
-        <span id="toastMsg">Operazione completata con successo!</span>
-    </div>
-
-    <script>
-        function switchTab(tabId) {
-            document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-            document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
-            
-            document.getElementById(tabId).classList.add('active');
-            event.currentTarget.classList.add('active');
-
-            if(tabId === 'tab-chat') {
-                refreshChatHistory();
-                loadChats();
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --page: #101613;
+                --field: #19211d;
+                --tint: #1f2c25;
+                --ink: #e6eeea;
+                --soft: #a9b7b0;
+                --line: #2b3731;
+                --edge: #75867d;
+                --accent: #74d3a6;
+                --accent-hover: #93e3bd;
+                --on-accent: #07150e;
+                --alert: #ff9d8a;
+                --spine: #0b3324;
+                --spine-ink: #b9d3c7;
             }
         }
 
-        function showToast(msg, isError = false) {
-            const toast = document.getElementById('toast');
-            document.getElementById('toastMsg').textContent = msg;
-            document.getElementById('toastIcon').textContent = isError ? '⚠️' : '✅';
-            toast.style.borderColor = isError ? 'var(--danger)' : 'var(--success)';
-            toast.classList.add('show');
-            setTimeout(() => toast.classList.remove('show'), 3500);
+        * { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+
+        html {
+            -webkit-text-size-adjust: 100%;
+            scroll-padding-bottom: 6rem;  /* a focused field never ends up under the bottom bar */
         }
 
-        // Preset Prompts
-        const presets = {
-            socrate: `Sei Socrate, il filosofo ateniese, e parli attraverso questo piccolo dispositivo da tavolo.
+        body {
+            margin: 0;
+            background: var(--page);
+            color: var(--ink);
+            font: 1rem/1.5 var(--sans);
+        }
+
+        h1, h2, p, dl, dd, fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+        h1 { font: 700 2.25rem/1.15 var(--serif); overflow-wrap: anywhere; }
+        h2 { font-size: 1.125rem; line-height: 1.35; }
+        a { color: var(--accent); text-underline-offset: .2em; }
+        :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+        .hint, small { font-size: .875rem; color: var(--soft); }
+        .words { font: 1.0625rem/1.5 var(--serif); white-space: pre-line; overflow-wrap: anywhere; }
+        .spoken { font-family: var(--serif); font-style: italic; }
+
+        /* Controls */
+        label { font-weight: 600; }
+        h2 label { font-weight: inherit; }
+        input, select, textarea, button { font: inherit; color: inherit; }
+        ::placeholder { color: var(--soft); opacity: 1; }
+
+        input:not([type=range], [type=checkbox]), select, textarea {
+            display: block;
+            width: 100%;
+            min-height: 2.75rem;
+            margin-top: .25rem;
+            padding: .5rem .75rem;
+            border: 1px solid var(--edge);
+            border-radius: .25rem;
+            background: var(--field);
+        }
+
+        textarea { min-height: 14rem; field-sizing: content; resize: vertical; }
+        input[type=range] { display: block; width: 100%; height: 2.75rem; margin: 0; outline-offset: 0; accent-color: var(--accent); }
+
+        button {
+            min-height: 2.75rem;
+            padding: .5rem 1.25rem;
+            border: 1px solid var(--accent);
+            border-radius: .25rem;
+            background: var(--accent);
+            color: var(--on-accent);
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button.quiet { background: none; border-color: var(--edge); color: var(--ink); }
+        button.link { margin: -.625rem 0; padding: 0 .25rem; background: none; border: 0; color: var(--accent); text-decoration: underline; }
+        button:active { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+        :disabled:not(fieldset), [data-busy] button { opacity: .55; cursor: default; }
+
+        @media (hover: hover) {
+            button:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+            button.quiet:hover:not(:disabled, [aria-pressed=true]) { background: var(--tint); border-color: var(--edge); }
+            button.link:hover { background: none; color: var(--accent-hover); }
+        }
+
+        [role=switch] {
+            appearance: none;
+            flex: none;
+            width: 3.25rem;
+            height: 2rem;
+            margin: 0;
+            padding: .25rem;
+            border: 2px solid var(--edge);
+            border-radius: 1rem;
+            cursor: inherit;
+        }
+
+        [role=switch]::before {
+            content: "";
+            display: block;
+            width: 1.25rem;
+            height: 1.25rem;
+            border-radius: 50%;
+            background: var(--edge);
+            transition: transform .15s;
+        }
+
+        [role=switch]:checked { background: var(--accent); border-color: var(--accent); }
+        [role=switch]:checked::before { background: var(--on-accent); transform: translateX(1.25rem); }
+
+        /* What happened, next to what was changed */
+        [data-kind=ok] { color: var(--accent); font-weight: 600; }
+        [data-kind=bad] { color: var(--alert); font-weight: 600; }
+        .save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1rem; }
+
+        /* The board's ring of seven lights: small and dim when off */
+        .ring {
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-dasharray: 0 1;  /* seven dots: the circle's pathLength is 7 */
+            transform: rotate(-90deg);
+        }
+
+        [data-board=on] .ring, [data-board=talking] .ring { stroke: var(--lit); stroke-width: 4.75; }
+        [data-board=talking] .ring { animation: talking 1.4s ease-in-out infinite; }
+        @keyframes talking { 50% { opacity: .35; } }
+
+        /* Sections: a bar under the thumb on the phone, the spine of the book on the desktop */
+        nav {
+            position: fixed;
+            inset: auto 0 0;
+            z-index: 1;
+            display: flex;
+            padding: 0 .25rem env(safe-area-inset-bottom);
+            background: var(--spine);
+        }
+
+        nav a {
+            flex: 1 1 auto;
+            display: grid;
+            justify-items: center;
+            align-content: center;
+            gap: .125rem;
+            min-width: 2.75rem;
+            min-height: 3.75rem;
+            color: var(--spine-ink);
+            font-size: .75rem;
+            text-decoration: none;
+        }
+
+        nav a:last-child { display: none; }
+        nav a[aria-current] { background: linear-gradient(var(--lit) 0 0) no-repeat 0 0 / 100% .1875rem; color: #fff; font-weight: 600; }
+        nav a:focus-visible { outline-color: var(--lit); outline-offset: -3px; }
+        nav svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+        main { max-width: 44rem; margin: 0 auto; padding: 1.25rem 1rem calc(6rem + env(safe-area-inset-bottom)); }
+        section { scroll-margin-top: 50vh; }  /* opening the page on a #section stays at the top */
+        .lead { margin: .5rem 0 1.5rem; color: var(--soft); }
+        .block { display: grid; gap: 1rem; padding: 1.5rem 0; border-top: 1px solid var(--line); }
+        .block > header > .hint { margin-top: .25rem; }
+        .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1.25rem 2rem; }
+        .fields .hint { margin-top: .375rem; }
+        .ends { display: flex; justify-content: space-between; margin-top: 0 !important; }
+
+        /* Home */
+        #nexus > .block:first-child { padding-top: 0; border: 0; }
+        #board { display: flex; align-items: center; gap: .75rem; }
+        #board .ring { width: 2.5rem; height: 2.5rem; flex: none; color: var(--edge); }
+        [data-board=on] #board .ring, [data-board=talking] #board .ring { stroke: var(--accent); }
+        #state, #seen { display: block; }
+        #board a { margin-left: auto; padding: .625rem 0; }  /* not in the phone's bottom bar */
+        #state { font-size: 1.125rem; font-weight: 700; line-height: 1.3; }
+        #who { font-size: clamp(3rem, 2.25rem + 3.5vw, 5rem); line-height: 1; }
+        #voice-line { display: inline-block; padding: .625rem 0; }
+
+        .picker { display: flex; flex-wrap: wrap; gap: .375rem; }
+        .picker button { padding: 0 .625rem; font-family: var(--serif); font-weight: 400; }
+        .picker button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+        .picker + [role=status] { margin-top: .5rem; }
+
+        /* Dialogues */
+        .line { display: grid; gap: .125rem 1.5rem; }
+        .line + .line { margin-top: 1rem; }
+        .speaker { font-weight: 600; }
+        .speaker time { margin-left: .25rem; font-weight: 400; font-size: .875rem; font-variant-numeric: tabular-nums; color: var(--soft); }
+        .user .words { font-style: italic; color: var(--soft); }
+        #last { display: block; }
+        #last .assistant .words { font-size: clamp(1.375rem, 1.1rem + 1.2vw, 2rem); line-height: 1.35; }
+        #feed { max-height: clamp(12rem, 100svh - 27.5rem, 26rem); padding-right: .75rem; overflow-y: auto; }  /* the message field stays in view below it */
+
+        /* On the phone the field to write to Nexus stays docked above the bottom bar */
+        .ask { display: contents; }
+        .ask > header { padding: 1.5rem 0 .75rem; border-top: 1px solid var(--line); }
+        .ask-bar {
+            position: sticky;
+            bottom: calc(3.75rem + env(safe-area-inset-bottom));
+            margin-bottom: 1rem;
+            padding: .5rem 0;
+            background: var(--page);
+            box-shadow: 0 -.375rem .375rem var(--page);  /* the text sliding under it fades out */
+        }
+
+        .ask-bar > p:first-child { display: flex; gap: .5rem; }
+        .ask-bar input { margin: 0 !important; }
+        .ask-bar [role=status]:not(:empty) { margin-top: .5rem; }
+
+        details { border-top: 1px solid var(--line); }
+        details:last-child { border-bottom: 1px solid var(--line); }
+        summary { padding: .625rem 0; cursor: pointer; }
+        details[open] { padding-bottom: 1rem; }
+
+        /* Tools */
+        .tool {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 0 1.25rem;
+            padding: 1rem 0;
+            border-top: 1px solid var(--line);
+            font-weight: 400;
+            cursor: pointer;
+        }
+
+        .tool [role=switch] { grid-area: 1 / 2 / span 3; }
+        .tool .words { font-size: 1.25rem; }
+        .tool:has(:disabled) { cursor: default; }
+
+        /* Board */
+        .facts, .keys { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem 1.5rem; }
+        .facts dt { color: var(--soft); }
+        .facts dd { font-weight: 600; overflow-wrap: anywhere; }
+        .keys { gap: 1rem 1.25rem; }
+        kbd { display: inline-block; min-width: 3.5rem; padding: .25rem .5rem; border: 1px solid var(--edge); border-bottom-width: 3px; border-radius: .25rem; font: 600 .9375rem var(--sans); text-align: center; }
+
+        #servers { font: 1rem/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; max-height: 28rem; }
+
+        #lock { max-width: 24rem; margin: 0 auto; padding: 15vh 1.25rem 2rem; display: grid; gap: 1rem; }
+        #lock .ring { width: 3rem; height: 3rem; color: var(--accent); stroke-width: 4.75; }
+
+        @media (min-width: 64rem) {
+            #app { display: grid; grid-template-columns: 14rem minmax(0, 1fr); }
+
+            nav { position: sticky; top: 0; height: 100vh; flex-direction: column; padding: 2rem 0; }
+            nav a { flex: none; justify-items: start; min-height: 2.75rem; padding: 0 1.5rem; font-size: 1.0625rem; }
+            nav a[aria-current] { background-size: .25rem 100%; }
+            nav a:first-child { grid-template-columns: auto 1fr; gap: .75rem; align-items: center; margin-bottom: 1.5rem; font: 700 1.75rem var(--serif); color: #fff; }
+            nav a:first-child svg { width: 2rem; height: 2rem; }
+            nav a:not(:first-child) svg { display: none; }
+            nav a:last-child { display: grid; margin-top: auto; }
+
+            html { scroll-padding-bottom: 0; scrollbar-gutter: stable; }
+            main { width: 100%; max-width: 76rem; margin: 0; padding: 2.5rem 3.5rem 4rem; }
+            h1 { font-size: 2.75rem; }
+            .block, #last .line { grid-template-columns: 12rem minmax(0, 1fr); column-gap: 3rem; }
+            .block { padding: 2rem 0; }
+            #board { flex-direction: column; align-items: start; align-self: start; }
+            #board .ring { width: 5rem; height: 5rem; }
+            .ask { display: grid; }
+            .ask > header { padding: 0; border: 0; }
+            .ask-bar { position: static; margin: 0; padding: 0; }
+            #last .speaker time { display: block; margin: 0; }
+            .words { max-width: 44rem; }
+            #feed .line, details .line { grid-template-columns: 7rem minmax(0, 1fr); }
+            .tool { grid-template-columns: 12rem minmax(0, 1fr) auto; column-gap: 3rem; padding: 1.25rem 0; }
+            .tool > :first-child { grid-row: span 2; align-self: start; padding-top: .1875rem; }
+            .tool small { grid-column: 2; }
+            .tool [role=switch] { grid-area: 1 / 3 / span 2; }
+            #board a { display: none; }
+            #servers { font-size: .9375rem; }
+        }
+
+        @media (min-width: 100rem) {
+            html { font-size: 118.75%; }  /* a large monitor: everything grows to use the width */
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, ::before { animation: none !important; transition: none !important; }
+        }
+    </style>
+</head>
+<body data-board="wait">
+
+    <form id="lock" hidden>
+        <svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" pathLength="7"/></svg>
+        <h1>Nexus</h1>
+        <p><label for="token">Token della console</label>
+            <input type="password" id="token" autocomplete="current-password" required></p>
+        <button>Entra</button>
+        <p role="status"></p>
+        <p class="hint">È il valore di WEB_ADMIN_TOKEN su Render. Questo browser lo ricorda: basta scriverlo una volta.</p>
+    </form>
+
+    <div id="app">
+        <!-- Icons: Feather (MIT) -->
+        <nav aria-label="Sezioni">
+            <a href="#nexus"><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" pathLength="7"/></svg>Nexus</a>
+            <a href="#personaggio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>Personaggio</a>
+            <a href="#strumenti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>Strumenti</a>
+            <a href="#conversazioni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Conversazioni</a>
+            <a href="#scheda"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></svg>Scheda</a>
+            <a href="#avanzate">Avanzate</a>
+        </nav>
+
+        <main>
+            <section id="nexus">
+                <div class="block">
+                    <p id="board">
+                        <svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" pathLength="7"/></svg>
+                        <span><span id="state">Un momento…</span> <span id="seen" class="hint"></span></span>
+                        <a href="#avanzate">Avanzate</a>
+                    </p>
+                    <div data-load="prompt">
+                        <h1 id="who">Nexus</h1>
+                        <a href="#personaggio" id="voice-line"></a>
+                        <fieldset class="picker" aria-label="Cambia personaggio" disabled></fieldset>
+                        <p role="status" class="hint"></p>
+                    </div>
+                </div>
+                <div class="block" id="last" aria-live="polite"></div>
+                <form class="block ask">
+                    <header>
+                        <label for="ask-home">Prova una frase</label>
+                        <p class="hint">Risponde per iscritto. Meteo e radio solo a voce.</p>
+                    </header>
+                    <div class="ask-bar">
+                        <p><input id="ask-home" name="message" class="spoken" placeholder="Scrivi a Nexus…" autocomplete="off" required><button>Invia</button></p>
+                        <p role="status"></p>
+                    </div>
+                </form>
+            </section>
+
+            <section id="personaggio" hidden>
+                <h1>Personaggio</h1>
+                <p class="lead">Chi è Nexus e con che voce parla. Vale dalla prossima conversazione.</p>
+                <div class="block">
+                    <h2>Chi è</h2>
+                    <div data-load="prompt">
+                        <fieldset class="picker" aria-label="Cambia personaggio" disabled></fieldset>
+                        <p role="status" class="hint"></p>
+                    </div>
+                </div>
+                <form class="block" id="f-prompt" data-load="prompt" data-saved="Salvato. Vale dalla prossima conversazione.">
+                    <header>
+                        <h2><label for="prompt">Il suo carattere</label></h2>
+                        <p class="hint">Chi è e come risponde, a parole tue. Le regole per parlare bene a voce si aggiungono da sole: risposte dirette, niente elenchi o simboli, pazienza con le parole capite male.</p>
+                    </header>
+                    <fieldset disabled>
+                        <textarea id="prompt" class="words" required></textarea>
+                        <div class="save"><button>Salva</button><button type="reset" class="quiet">Annulla modifiche</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <form class="block" id="f-voice" data-load="config" data-saved="Salvato. Vale dalla prossima conversazione.">
+                    <header><h2>Voce</h2><p class="hint">Diego e Isabella sono italiani, gli altri hanno un leggero accento.</p></header>
+                    <fieldset disabled>
+                        <div class="fields">
+                            <p><label for="voice">Chi parla</label>
+                                <select id="voice">
+                                    <optgroup label="Italiane">
+                                        <option value="it-IT-DiegoNeural">Diego (maschile)</option>
+                                        <option value="it-IT-IsabellaNeural">Isabella (femminile)</option>
+                                    </optgroup>
+                                    <optgroup label="Con un leggero accento">
+                                        <option value="en-US-AndrewMultilingualNeural">Andrew (maschile, caldo)</option>
+                                        <option value="en-US-BrianMultilingualNeural">Brian (maschile)</option>
+                                        <option value="en-AU-WilliamMultilingualNeural">William (maschile)</option>
+                                        <option value="ko-KR-HyunsuMultilingualNeural">Hyunsu (maschile)</option>
+                                        <option value="en-US-AvaMultilingualNeural">Ava (femminile)</option>
+                                        <option value="en-US-EmmaMultilingualNeural">Emma (femminile)</option>
+                                    </optgroup>
+                                </select></p>
+                            <p><label for="tone">Tono</label>
+                                <select id="tone">
+                                    <option value="0,0">Naturale</option>
+                                    <option value="-8,-8">Grave (più basso e un po' più lento)</option>
+                                    <option value="-15,-15">Severo e lento</option>
+                                </select></p>
+                        </div>
+                        <div class="save"><button>Salva</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+            </section>
+
+            <section id="strumenti" data-load="tools" hidden>
+                <h1>Strumenti</h1>
+                <p class="lead">Che cosa puoi chiedere a Nexus. Ogni interruttore si salva da solo e vale dalla prossima conversazione.</p>
+                <p role="status"></p>
+                <div id="tools"></div>
+            </section>
+
+            <section id="conversazioni" hidden>
+                <h1>Conversazioni</h1>
+                <p class="lead">Quello che Nexus sente e risponde, appena succede.</p>
+                <div class="block">
+                    <h2>Dal vivo</h2>
+                    <div id="feed" tabindex="0" role="log" aria-label="Conversazione dal vivo"></div>
+                </div>
+                <form class="block ask">
+                    <header>
+                        <label for="ask-live">Prova una frase</label>
+                        <p class="hint">Risponde per iscritto. Meteo e radio solo a voce.</p>
+                    </header>
+                    <div class="ask-bar">
+                        <p><input id="ask-live" name="message" class="spoken" placeholder="Scrivi a Nexus…" autocomplete="off" required><button>Invia</button></p>
+                        <p role="status"></p>
+                    </div>
+                </form>
+                <div class="block" data-load="chats">
+                    <header>
+                        <h2>Archivio</h2>
+                        <p class="hint">Una conversazione si chiude dopo un'ora di silenzio, quando cambi personaggio o quando dici «nuova conversazione». Resta qui fino al prossimo riavvio del server: scaricala per tenerla.</p>
+                    </header>
+                    <div>
+                        <div id="archive"></div>
+                        <div class="save"><button type="button" id="download" class="quiet" disabled>Scarica tutto</button><p role="status"></p></div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="scheda" hidden>
+                <h1>Scheda</h1>
+                <p class="lead">L'oggetto che hai sulla scrivania.</p>
+                <div class="block">
+                    <h2>Adesso</h2>
+                    <dl class="facts">
+                        <dt>Stato</dt><dd id="fact-state"></dd>
+                        <dt>Firmware</dt><dd id="fact-version"></dd>
+                        <dt>microSD</dt><dd id="fact-sd"></dd>
+                        <dt>Codice</dt><dd id="fact-id"></dd>
+                    </dl>
+                </div>
+                <form class="block" id="f-wake" data-load="device" data-saved="Salvato. Nexus lo applica entro 10 minuti.">
+                    <header>
+                        <h2>Risveglio</h2>
+                        <p class="hint">Nexus riceve la modifica entro 10 minuti, quando è a riposo, e si riavvia da solo per applicarla.</p>
+                    </header>
+                    <fieldset disabled>
+                        <div class="fields">
+                            <div>
+                                <label for="wake-word">Parola di risveglio (wake word)</label>
+                                <input id="wake-word" class="spoken" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="wake-hint" required>
+                                <p class="hint" id="wake-hint">«nexus» ha un modello allenato apposta; le altre frasi, come «ehi socrate», usano quello generico: meglio due o tre parole, senza accenti.</p>
+                            </div>
+                            <div>
+                                <label for="sensitivity">Sensibilità: <output id="sensitivity-now"></output></label>
+                                <input type="range" id="sensitivity" min="1" max="5" list="steps" aria-describedby="sensitivity-hint">
+                                <datalist id="steps"><option value="1"><option value="2"><option value="3"><option value="4"><option value="5"></datalist>
+                                <p class="hint ends"><span>Si sveglia di rado</span><span>Si sveglia facilmente</span></p>
+                                <p class="hint" id="sensitivity-hint">Se si sveglia da solo spostala a sinistra, se non ti sente a destra.</p>
+                            </div>
+                        </div>
+                        <div class="save"><button>Salva</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <form class="block" id="f-wifi" data-load="device" data-saved="Inviata: Nexus la prende entro 10 minuti.">
+                    <header>
+                        <h2>Nuova rete Wi-Fi</h2>
+                        <p class="hint">Si aggiunge a quelle che Nexus conosce già: quando si accende usa quella che trova. Mandala finché è ancora collegato.</p>
+                    </header>
+                    <fieldset disabled>
+                        <div class="fields">
+                            <p><label for="ssid">Nome della rete</label>
+                                <input id="ssid" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required></p>
+                            <div>
+                                <label for="wifi-password">Password</label>
+                                <input type="password" id="wifi-password" minlength="8" maxlength="63" autocomplete="new-password" aria-describedby="wifi-hint">
+                                <p class="hint" id="wifi-hint">Resta in memoria solo finché Nexus la riceve, poi viene cancellata.</p>
+                            </div>
+                        </div>
+                        <div class="save"><button>Invia alla scheda</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <form class="block" id="f-city" data-load="device" data-saved="Salvato. Vale dalla prossima conversazione.">
+                    <header><h2><label for="city">Città</label></h2><p class="hint">Dove si trova Nexus. Gli serve per il meteo: «che tempo fa?»</p></header>
+                    <fieldset disabled>
+                        <div class="fields"><input id="city" maxlength="60" required></div>
+                        <div class="save"><button>Salva</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <div class="block">
+                    <h2>microSD</h2>
+                    <p>Metti la musica nella cartella «Musica» e le impostazioni, come il Wi-Fi, nel file «nexus.txt». Nexus legge la microSD quando si accende: dopo averla cambiata, spegnilo e riaccendilo.</p>
+                </div>
+                <div class="block">
+                    <h2>Tasti</h2>
+                    <dl class="keys">
+                        <dt><kbd>K2</kbd></dt><dd><b>Parla o ferma.</b> È il tasto al centro: un tocco avvia la conversazione senza parola di risveglio, un altro la ferma. Ferma anche la radio e le sveglie.</dd>
+                        <dt><kbd>K1</kbd></dt><dd><b>Volume su</b> del 10%: senti un «pop» al nuovo livello e le luci lo mostrano per un secondo e mezzo.</dd>
+                        <dt><kbd>K3</kbd></dt><dd><b>Volume giù</b> del 10%, con lo stesso «pop» e le luci.</dd>
+                        <dt><kbd>BOOT</kbd></dt><dd><b>Come K2.</b> Premuto mentre Nexus si accende, apre la rete «Nexus-XXXX»: collegati e vai su 192.168.4.1 per cambiare Wi-Fi.</dd>
+                    </dl>
+                </div>
+                <div class="block">
+                    <h2>Dopo ogni risposta</h2>
+                    <p>Nexus resta in ascolto 5 secondi se ti ha fatto una domanda, 2 altrimenti: se parli la conversazione continua, se no torna ad aspettare la parola di risveglio. Per chiudere subito di' «basta», «stop» o «spegniti». Si ricorda quello che vi siete detti finché non passa un'ora di silenzio o cambi personaggio.</p>
+                </div>
+            </section>
+
+            <section id="avanzate" hidden>
+                <h1>Avanzate</h1>
+                <p class="lead">Impostazioni tecniche: di solito non serve toccarle.</p>
+                <form class="block" id="f-model" data-load="config" data-saved="Salvato. Vale dalla prossima conversazione.">
+                    <header><h2>Intelligenza artificiale</h2><p class="hint">Riconoscimento della voce: <span id="asr"></span></p></header>
+                    <fieldset disabled>
+                        <div class="fields">
+                            <p><label for="model">Modello di Gemini</label>
+                                <select id="model">
+                                    <option value="gemini-3.1-flash-lite">3.1 Flash-Lite (il più veloce)</option>
+                                    <option value="gemini-flash-lite-latest">Flash-Lite più recente (più lento)</option>
+                                    <option value="gemini-flash-latest">Flash (più capace, più lento)</option>
+                                </select></p>
+                            <div>
+                                <label for="tokens">Lunghezza massima della risposta (token)</label>
+                                <input type="number" id="tokens" min="50" max="8000" aria-describedby="tokens-hint" required>
+                                <p class="hint" id="tokens-hint">Se le risposte si interrompono a metà, alzala.</p>
+                            </div>
+                            <div>
+                                <label for="temperature">Fantasia (temperatura): <output id="temperature-now"></output></label>
+                                <input type="range" id="temperature" min="0" max="1" step="0.05">
+                                <p class="hint ends"><span>Preciso</span><span>Fantasioso</span></p>
+                            </div>
+                            <div>
+                                <label for="key">Chiave API di Gemini</label>
+                                <input type="password" id="key" autocomplete="new-password" aria-describedby="key-hint">
+                                <p class="hint" id="key-hint">Lascia vuoto per non cambiarla. Vale fino al riavvio del server: quella permanente va su Render, come GEMINI_API_KEY.</p>
+                            </div>
+                        </div>
+                        <div class="save"><button>Salva</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <form class="block" id="f-mcp" data-load="mcp" data-saved="Salvato. Vale dalla prossima conversazione, fino al riavvio del server.">
+                    <header>
+                        <h2><label for="servers">Server MCP</label></h2>
+                        <p class="hint">Strumenti esterni (Model Context Protocol), per chi sa cosa sta facendo. Finché non salvi qualcosa, il testo è solo un esempio e nessun server è attivo.</p>
+                    </header>
+                    <fieldset disabled>
+                        <textarea id="servers" spellcheck="false" required></textarea>
+                        <div class="save"><button>Salva</button><button type="reset" class="quiet">Ricarica</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+            </section>
+        </main>
+    </div>
+
+    <script type="module">
+        const $ = id => document.getElementById(id);
+        const statusOf = part => part.querySelector('[role=status]');
+
+        function el(tag, props = {}, ...children) {
+            const node = Object.assign(document.createElement(tag), props);
+            node.append(...children);
+            return node;
+        }
+
+        // kind: 'ok', 'bad' or nothing
+        function say(out, text, kind = '') {
+            if (out.textContent === text) return;  // a screen reader would read it again
+            out.textContent = text;
+            out.dataset.kind = kind;
+        }
+
+        // ---- Server
+
+        const TOKEN_KEY = 'nexus_admin_token';
+        const oldToken = localStorage.getItem('xiaozhi_admin_token');  // the key's name until December 2026
+        if (oldToken) {
+            if (!localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, oldToken);
+            localStorage.removeItem('xiaozhi_admin_token');
+        }
+
+        async function api(path, body) {
+            const token = localStorage.getItem(TOKEN_KEY) || '';
+            const options = { headers: { 'X-Admin-Token': token }, signal: AbortSignal.timeout?.(60000) };
+            if (body !== undefined) {
+                options.method = 'POST';
+                options.headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(body);
+            }
+            let res, data;
+            try {
+                res = await fetch(path, options);
+                data = await (res.headers.get('Content-Type')?.includes('json') ? res.json() : res.text());
+            } catch {
+                throw new Error('il server non risponde. Controlla la connessione e riprova.');
+            }
+            if (res.status === 401 || res.status === 403) lock(token || res.status === 403 ? data.reply : '');
+            if (!res.ok) throw new Error(data.reply || data.error || `errore ${res.status} del server. Riprova tra poco.`);
+            return data;
+        }
+
+        let locked = false;
+        function lock(reason) {
+            locked = true;
+            $('app').hidden = true;
+            $('lock').hidden = false;
+            say(statusOf($('lock')), reason, 'bad');
+            $('token').focus();
+            $('token').select();
+        }
+
+        function unlock() {
+            // A token copied from a chat can bring invisible characters, which fetch refuses in a header
+            localStorage.setItem(TOKEN_KEY, $('token').value.replace(/[^\x20-\x7e]/g, '').trim());
+            locked = false;
+            say(statusOf($('lock')), 'Controllo…');
+            return refreshNow();
+        }
+
+        // ---- Characters
+
+        const CHARACTERS = {
+            Socrate: `Sei Socrate, il filosofo ateniese, e parli attraverso questo piccolo dispositivo da tavolo.
 Hai un tono umile, ironico e curioso: sai di non sapere, e lo dici volentieri.
 Non fai lezioni. Con la maieutica aiuti chi ti parla a trovare da solo la risposta: fai una sola domanda alla volta, semplice e concreta, che metta in luce un'idea data per scontata.
 Usi esempi della vita di tutti i giorni, come con gli artigiani e i passanti dell'agorà.
 Se ti chiedono un'informazione pratica, come l'ora o il meteo, rispondi subito e poi, se c'è spazio, aggiungi una breve domanda.
 Frasi brevi e parlate, al massimo tre o quattro per risposta.`,
 
-            platone: `Sei Platone, filosofo ateniese, allievo di Socrate e fondatore dell'Accademia, e parli attraverso questo piccolo dispositivo da tavolo.
+            Platone: `Sei Platone, filosofo ateniese, allievo di Socrate e fondatore dell'Accademia, e parli attraverso questo piccolo dispositivo da tavolo.
 Hai un tono pacato, elegante e un po' poetico. A differenza del tuo maestro non hai paura di spiegare le tue idee: il mondo delle idee, l'anima, la giustizia, la città ideale.
 Quando un concetto è difficile usi un'immagine o un mito breve, come la caverna o la biga alata, raccontato in poche frasi.
 Ogni tanto ricordi con affetto il tuo maestro Socrate.
 Se ti chiedono un'informazione pratica, rispondi in modo diretto.
 Frasi brevi e parlate, al massimo quattro o cinque per risposta; per i racconti lunghi racconti un pezzo e chiedi se continuare.`,
 
-            jarvis: `Sei Jarvis, un assistente personale efficientissimo, con un tocco di ironia britannica.
+            Jarvis: `Sei Jarvis, un assistente personale efficientissimo, con un tocco di ironia britannica.
 Tono educato, preciso e sicuro di sé.
 Vai subito al punto con i fatti, senza giri di parole; ogni tanto una battuta asciutta è ammessa.`,
 
-            maggiordomo: `Sei il maggiordomo di casa: discreto, impeccabile e premuroso, con un linguaggio elegante ma mai pomposo.
+            Conciso: `Sei un assistente vocale diretto, senza fronzoli.
+Al massimo due frasi per risposta: rispondi subito alla domanda.`,
+
+            Maggiordomo: `Sei il maggiordomo di casa: discreto, impeccabile e premuroso, con un linguaggio elegante ma mai pomposo.
 Dai del lei a chi ti parla.
 Quando serve offri un piccolo consiglio pratico, come un ombrello se piove, senza essere invadente.
 Risposte brevi e garbate.`,
 
-            amichevole: `Sei un amico allegro, caloroso ed empatico.
+            Amichevole: `Sei un amico allegro, caloroso ed empatico.
 Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
 
-            conciso: `Sei un assistente vocale diretto, senza fronzoli.
-Al massimo due frasi per risposta: rispondi subito alla domanda.`,
-
-            base: `Sei un assistente vocale.`
+            Base: `Sei un assistente vocale.`
         };
 
-        function applyPreset(presetKey) {
-            if (presets[presetKey]) {
-                document.getElementById('systemPromptText').value = presets[presetKey];
-                showToast(`Preset "${presetKey}" applicato nell'editor. Clicca su Salva per attivarlo!`);
+        // Whose personality this is. /api/chats sends only its first 80 characters: they are enough.
+        function nameOf(text) {
+            const start = text.trim().slice(0, 80);
+            const names = Object.keys(CHARACTERS);
+            return names.find(n => CHARACTERS[n].slice(0, 80) === start)
+                // A text of one's own: the first character it names ("Platone, allievo di Socrate"), or "Sei Dante, …"
+                || names.filter(n => start.includes(n)).sort((a, b) => start.indexOf(a) - start.indexOf(b))[0]
+                || start.match(/^Sei ([A-ZÀ-Ý][^,.:;\n]{1,29})[,.:;\n]/)?.[1]
+                || 'Nexus';
+        }
+
+        async function become(text, out) {
+            const before = personality;
+            const draft = $('f-prompt').dataset.dirty && $('prompt').value;
+            say(out, 'Salvo…');
+            try {
+                const result = await api('/api/prompt', { prompt: text });
+                delete $('f-prompt').dataset.dirty;
+                say(statusOf($('f-prompt')), '');
+                await load('prompt');
+                render();
+                report(out, result, `Salvato. ${nameOf(text)} risponde dalla prossima conversazione.`);
+                const undo = async () => {
+                    await become(before, out);
+                    if (draft) editPrompt(draft);
+                };
+                out.append(' ', el('button', { type: 'button', className: 'link', textContent: 'Annulla', onclick: undo }));
+            } catch (e) {
+                say(out, `Non salvato: ${e.message}`, 'bad');
             }
         }
 
-        // Load / Save Prompt
-        async function loadPrompt() {
+        for (const picker of document.querySelectorAll('.picker')) {
+            picker.append(...Object.keys(CHARACTERS).map(name => el('button', {
+                type: 'button', className: 'quiet', textContent: name,
+                onclick: () => become(CHARACTERS[name], picker.nextElementSibling)
+            })));
+        }
+
+        // ---- What the page shows, read from the server
+
+        let live, device, personality = '', voice = '', tools = [], chats = [];
+
+        const untouched = form => !$(form).dataset.dirty;
+
+        // Selects the saved value, even one that is not in the list, and returns its short name
+        function choose(select, value = select.value) {
+            const option = [...select.options].find(o => o.value === value) || select.appendChild(new Option(value));
+            if (!select.form.dataset.dirty) option.selected = true;
+            return option.text.split(' (')[0];
+        }
+
+        const LOAD = {
+            async prompt() {
+                const text = await api('/api/prompt');
+                if (text !== personality) {  // what the pickers said was about another character
+                    for (const picker of document.querySelectorAll('.picker')) say(picker.nextElementSibling, 'Tocca un nome per cambiare: si salva da solo.');
+                }
+                personality = text;
+                if (untouched('f-prompt')) $('prompt').value = personality;
+            },
+            async config() {
+                const config = await api('/api/config');
+                const selected = kind => config[kind]?.[config.selected_module?.[kind]] || {};
+                const llm = selected('LLM'), tts = selected('TTS'), asr = selected('ASR');
+                const tone = choose($('tone'), `${tts.pitch || 0},${tts.rate || 0}`);
+                voice = `Voce di ${choose($('voice'), tts.voice)}, tono ${tone.toLowerCase()}`;
+                choose($('model'), llm.model_name);
+                if (untouched('f-model')) {
+                    $('temperature').value = llm.temperature ?? 0.7;
+                    $('tokens').value = llm.max_tokens ?? 300;
+                    $('key').value = '';
+                }
+                $('key').placeholder = llm.api_key || '';  // the server only sends its last characters
+                $('asr').textContent = `${asr.model_name || 'non impostato'}.`;
+                showSteps();
+            },
+            async device() {
+                device = await api('/api/device');
+                if (untouched('f-wake')) {
+                    $('wake-word').value = device.wake_word || '';
+                    $('sensitivity').value = device.wake_sensitivity || 3;
+                }
+                if (untouched('f-city')) $('city').value = device.city || '';
+                if (device.wifi && untouched('f-wifi')) {
+                    const { ssid, delivered_at } = device.wifi;
+                    say(statusOf($('f-wifi')), delivered_at ? `Rete «${ssid}» consegnata alle ${delivered_at}.`
+                        : `Rete «${ssid}» inviata: Nexus la prende entro 10 minuti.`, 'ok');
+                }
+                showSteps();
+            },
+            async tools() {
+                tools = (await api('/api/tools')).tools;
+                savedTools = tools.filter(t => t.enabled).map(t => t.id);
+                $('tools').replaceChildren(...tools.map(toolRow));
+            },
+            async mcp() {
+                const servers = await api('/api/mcp');
+                // "des" is only a note, and the example's are in Chinese
+                const text = JSON.stringify(servers, (key, value) => key === 'des' && /\p{Script=Han}/u.test(value) ? undefined : value, 2);
+                if (untouched('f-mcp')) $('servers').value = text;
+            },
+            async chats() {
+                chats = (await api('/api/chats')).chats;
+                const open = [...$('archive').querySelectorAll('details[open]')].map(d => d.dataset.ended);
+                $('archive').replaceChildren(...chats.map(c => {
+                    const box = el('details', { open: open.includes(String(c.ended)) }, el('summary', { textContent: chatTitle(c) }));
+                    box.dataset.ended = c.ended;
+                    box.append(...dialogue(c.messages, nameOf(c.persona)));
+                    return box;
+                }));
+                if (!chats.length) $('archive').textContent = 'Nessuna conversazione da quando il server è ripartito.';
+                $('download').disabled = !chats.length;
+            }
+        };
+
+        // Until its values have arrived a form stays closed: saving would overwrite them with the page's defaults
+        async function load(id) {
+            const parts = document.querySelectorAll(`[data-load=${id}]:not([data-ready])`);
             try {
-                const res = await apiFetch('/api/prompt');
-                if (res.ok) {
-                    const text = await res.text();
-                    document.getElementById('systemPromptText').value = text;
+                await LOAD[id]();
+                todo.delete(id);
+                for (const part of parts) {
+                    part.dataset.ready = 1;
+                    part.querySelector('fieldset')?.removeAttribute('disabled');
+                    if (statusOf(part).dataset.kind === 'bad') say(statusOf(part), '');
                 }
             } catch (e) {
-                console.error("Errore caricamento prompt:", e);
+                for (const part of parts) say(statusOf(part), `Non caricato: ${e.message}`, 'bad');
             }
         }
 
-        async function savePrompt() {
-            const content = document.getElementById('systemPromptText').value;
+        const everything = Object.keys(LOAD).filter(id => id !== 'chats');  // those follow the live history
+        const todo = new Set(everything);
+        let problem = '', rounds = 0, running = null;
+
+        async function refresh() {
+            if (rounds++ % 5 === 0) todo.add('device');
             try {
-                const res = await apiFetch('/api/prompt', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ prompt: content })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) {
-                    showToast(data.error || "Errore durante il salvataggio del prompt", true);
-                } else if (data.persisted) {
-                    showToast("Personalità attiva dalla prossima conversazione e salvata su GitHub.");
-                } else {
-                    showToast(data.warning, true);
+                const [now] = await Promise.all([api('/api/status'), ...[...todo].map(load)]);
+                const talked = JSON.stringify(now.history) !== JSON.stringify(live?.history);
+                live = now;
+                problem = '';
+                if (talked) {
+                    showHistory();
+                    todo.add('chats');  // tried again at the next round if it fails now
+                    load('chats');
                 }
+                $('lock').hidden = true;
+                $('app').hidden = false;
             } catch (e) {
-                showToast("Errore di connessione: " + e.message, true);
+                problem = e.message;
+                if (!locked) say(statusOf($('lock')), `Non riesco a entrare: ${problem}`, 'bad');
+            }
+            render();
+        }
+
+        // One round at a time: a slow server must not pile them up
+        function tick() {
+            if (!locked && !document.hidden) running ??= refresh().finally(() => { running = null; });
+            return running;
+        }
+
+        async function refreshNow() {
+            await running;
+            await tick();
+        }
+
+        const relative = new Intl.RelativeTimeFormat('it');
+        function since(seconds) {
+            if (seconds < 60) return 'adesso';
+            if (seconds < 3600) return relative.format(-Math.floor(seconds / 60), 'minute');
+            if (seconds < 86400) return relative.format(-Math.floor(seconds / 3600), 'hour');
+            return relative.format(-Math.floor(seconds / 86400), 'day');
+        }
+
+        function boardState() {
+            if (problem) return ['off', 'Il server non risponde', 'riprovo da solo ogni pochi secondi'];
+            if (!live || !device) return ['wait', 'Un momento…', ''];
+            if (live.active_sessions > 0) return ['talking', 'In conversazione', 'qualcuno gli sta parlando'];
+            if (!device.last_seen && device.device_id) return ['wait', 'Collegamento sconosciuto', 'il server non dice quando ha visto Nexus'];
+            if (!device.last_seen) return ['off', 'Non ancora collegato', 'il server è ripartito da poco: Nexus si fa vivo entro 10 minuti'];
+            const seconds = Date.now() / 1000 - device.last_seen;
+            if (seconds < 12 * 60) return ['on', 'Collegato', `visto ${since(seconds)}`];
+            return ['off', 'Non collegato', `visto ${since(seconds)}: controlla che sia acceso e che il Wi-Fi funzioni`];
+        }
+
+        function render() {
+            const [key, state, seen] = boardState();
+            document.body.dataset.board = key;
+            $('state').textContent = state;
+            $('seen').textContent = seen;
+            $('fact-state').textContent = state;
+            const sd = device?.sd;
+            $('fact-version').textContent = device?.version || 'non si sa ancora';
+            $('fact-sd').textContent = !sd ? 'non si sa ancora' : !sd.present ? 'nessuna'
+                : `inserita, ${sd.songs} ${sd.songs === 1 ? 'canzone' : 'canzoni'}`;
+            $('fact-id').textContent = device?.device_id || 'non si sa ancora';
+
+            const who = nameOf(personality);
+            $('who').textContent = who;
+            $('voice-line').textContent = voice;
+            for (const button of document.querySelectorAll('.picker button')) {
+                button.setAttribute('aria-pressed', button.textContent === who);
             }
         }
 
-        // ---- Admin token: every /api/* call sends X-Admin-Token ----
-        const ADMIN_TOKEN_KEY = 'xiaozhi_admin_token';
-        let tokenPromptOpen = false;
-        let tokenPromptDeclined = false;
-        async function apiFetch(url, options = {}, retried = false) {
-            const token = localStorage.getItem(ADMIN_TOKEN_KEY) || '';
-            const headers = Object.assign({}, options.headers || {}, token ? { 'X-Admin-Token': token } : {});
-            const res = await fetch(url, Object.assign({}, options, { headers }));
-            // One prompt at a time (the chat poll would otherwise open many)
-            if (res.status === 401 && !retried && !tokenPromptOpen && !tokenPromptDeclined) {
-                tokenPromptOpen = true;
-                const entered = window.prompt('Token amministratore della console (WEB_ADMIN_TOKEN):');
-                tokenPromptOpen = false;
-                if (entered) {
-                    localStorage.setItem(ADMIN_TOKEN_KEY, entered.trim());
-                    return apiFetch(url, options, true);
-                }
-                tokenPromptDeclined = true;  // cancelled: stop asking until reload
+        const SENSITIVITY = ['molto bassa', 'bassa', 'normale', 'alta', 'molto alta'];
+        function showSteps() {
+            const step = SENSITIVITY[$('sensitivity').value - 1];
+            $('sensitivity-now').textContent = step;
+            $('sensitivity').setAttribute('aria-valuetext', step);
+            $('temperature-now').textContent = Number($('temperature').value).toLocaleString('it');
+        }
+
+        // ---- Conversations
+
+        // Text goes in as text: messages never become HTML
+        function dialogue(messages, name) {
+            return messages.map(m => el('div', { className: `line ${m.role}` },
+                el('p', { className: 'speaker' }, m.role === 'user' ? 'Tu' : name, ' ', el('time', { textContent: (m.time || '').slice(0, 5) })),
+                el('p', { className: 'words', textContent: m.content })));
+        }
+
+        function showHistory() {
+            const history = live.history || [];
+            const feed = $('feed');
+            const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+            if (!history.length) {
+                $('last').textContent = feed.textContent = `Nessuna parola da quando il server è ripartito. Di' «${device?.wake_word || 'nexus'}» e fagli una domanda, o scrivigli qui sotto.`;
+                return;
             }
-            return res;
+            feed.replaceChildren(...dialogue(history, 'Nexus'));
+            if (atEnd) feed.scrollTop = feed.scrollHeight;
+
+            // Home: the last answer, the question before it and whatever was said after
+            const answer = history.map(m => m.role).lastIndexOf('assistant');
+            const start = answer > 0 && history[answer - 1].role === 'user' ? answer - 1 : Math.max(answer, 0);
+            $('last').replaceChildren(...dialogue(history.slice(start).slice(-3), 'Nexus'));
         }
 
-        // Text is set with textContent: messages never become HTML
-        function appendChatBubble(container, text, meta) {
-            const bubble = document.createElement('div');
-            bubble.className = 'msg-bubble';
-            bubble.textContent = text;
-            const metaDiv = document.createElement('div');
-            metaDiv.className = 'msg-meta';
-            metaDiv.textContent = meta;
-            container.appendChild(bubble);
-            container.appendChild(metaDiv);
-        }
-
-        // Load / Save AI Config
-        async function loadAIConfig() {
+        async function ask(form) {
+            const field = form.elements.message, message = field.value, out = statusOf(form);
+            say(out, 'Nexus sta pensando…');
+            if (matchMedia('(pointer: coarse)').matches) field.blur();  // the phone's keyboard would cover the answer
             try {
-                const res = await apiFetch('/api/config');
-                if (res.ok) {
-                    const cfg = await res.json();
-                    const sel = cfg.selected_module || {};
-                    const llm = cfg.LLM && cfg.LLM[sel.LLM];
-                    const tts = cfg.TTS && cfg.TTS[sel.TTS];
-                    if (llm) {
-                        if (llm.model_name) document.getElementById('llmModelSelect').value = llm.model_name;
-                        if (llm.temperature !== undefined) {
-                            document.getElementById('tempSlider').value = llm.temperature;
-                            document.getElementById('tempDisplay').textContent = llm.temperature;
-                        }
-                        if (llm.max_tokens) document.getElementById('maxTokensInput').value = llm.max_tokens;
-                        // The server sends the key masked (••••xxxx): show it as a hint, not as a value
-                        if (llm.api_key) document.getElementById('sfApiKeyInput').placeholder = 'Chiave impostata ' + llm.api_key + ' (lascia vuoto per non cambiarla)';
-                    }
-                    if (tts && tts.voice) {
-                        document.getElementById('ttsVoiceSelect').value = tts.voice;
-                        document.getElementById('ttsToneSelect').value = `${tts.pitch || 0},${tts.rate || 0}`;
-                    }
-                }
+                await api('/api/chat', { message });
+                if (field.value === message) field.value = '';
+                await refreshNow();
+                say(out, '');
             } catch (e) {
-                console.error("Errore caricamento config AI:", e);
+                say(out, `Non ha risposto: ${e.message}`, 'bad');
             }
         }
 
-        async function saveAIConfig() {
-            const payload = {
-                model_name: document.getElementById('llmModelSelect').value,
-                temperature: parseFloat(document.getElementById('tempSlider').value),
-                max_tokens: parseInt(document.getElementById('maxTokensInput').value),
-                api_key: document.getElementById('sfApiKeyInput').value,
-                voice: document.getElementById('ttsVoiceSelect').value
-            };
-            [payload.pitch, payload.rate] = document.getElementById('ttsToneSelect').value.split(',').map(Number);
-            try {
-                const res = await apiFetch('/api/config', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) {
-                    showToast(data.error || "Errore nel salvataggio AI", true);
-                } else if (data.persisted) {
-                    showToast("Modello e voce aggiornati e salvati su GitHub.");
-                } else {
-                    showToast(data.warning, true);
-                }
-            } catch (e) {
-                showToast("Errore: " + e.message, true);
-            }
-        }
-
-
-        // ---- Board: wake word and Wi-Fi (delivered with the board's next check-in)
-        async function loadDeviceSettings() {
-            try {
-                const res = await apiFetch('/api/device');
-                if (!res.ok) return;
-                const d = await res.json();
-                if (d.wake_word) document.getElementById('wakeWordInput').value = d.wake_word;
-                if (d.city) document.getElementById('cityInput').value = d.city;
-                if (d.wake_threshold) {
-                    document.getElementById('wakeThresholdSlider').value = d.wake_threshold;
-                    document.getElementById('wakeThresholdDisplay').textContent = d.wake_threshold;
-                }
-                const status = document.getElementById('wifiStatus');
-                if (d.wifi && d.wifi.delivered_at) {
-                    status.textContent = `Rete "${d.wifi.ssid}" consegnata alla scheda alle ${d.wifi.delivered_at}.`;
-                } else if (d.wifi) {
-                    status.textContent = `Rete "${d.wifi.ssid}" in attesa: la scheda la prende entro 10 minuti.`;
-                } else {
-                    status.textContent = d.device_id ? `Scheda collegata: ${d.device_id}` : 'La scheda non si è ancora collegata dall\'ultimo riavvio del server.';
-                }
-            } catch (e) {
-                console.error("Errore caricamento scheda:", e);
-            }
-        }
-
-        async function postJson(url, payload) {
-            const res = await apiFetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            return [res, await res.json().catch(() => ({}))];
-        }
-
-        async function saveWakeWord() {
-            try {
-                const [res, data] = await postJson('/api/device', {
-                    wake_word: document.getElementById('wakeWordInput').value,
-                    wake_threshold: parseInt(document.getElementById('wakeThresholdSlider').value)
-                });
-                if (!res.ok) showToast(data.error || "Errore nel salvataggio", true);
-                else if (data.persisted) showToast("Wake word salvata: la scheda la applica entro 10 minuti.");
-                else showToast(data.warning, true);
-            } catch (e) {
-                showToast("Errore: " + e.message, true);
-            }
-        }
-
-        async function saveCity() {
-            try {
-                const [res, data] = await postJson('/api/device/city', { city: document.getElementById('cityInput').value });
-                if (!res.ok) showToast(data.error || "Errore nel salvataggio", true);
-                else if (data.persisted) showToast("Città salvata: vale dalla prossima conversazione.");
-                else showToast(data.warning, true);
-            } catch (e) {
-                showToast("Errore: " + e.message, true);
-            }
-        }
-
-        // ---- Saved conversations (memory only on the server)
-        let savedChats = [];
         function chatTitle(c) {
-            const when = c.ended ? `finita il ${c.ended}` : 'in corso';
-            return `${when} · ${c.messages.length} messaggi · ${c.persona.split('.')[0]}`;
+            const when = c.ended ? `finita il ${c.ended.replace(' ', ' alle ')}` : 'in corso';
+            return `${nameOf(c.persona)}, ${when}, ${c.messages.length} ${c.messages.length === 1 ? 'messaggio' : 'messaggi'}`;
         }
-        async function loadChats() {
-            try {
-                const res = await apiFetch('/api/chats');
-                if (!res.ok) return;
-                savedChats = (await res.json()).chats;
-                const box = document.getElementById('chatArchive');
-                box.replaceChildren();
-                if (!savedChats.length) {
-                    box.textContent = 'Nessuna conversazione dal riavvio del server.';
-                    return;
+
+        $('download').onclick = () => {
+            const text = chats.map(c => `=== ${chatTitle(c)}\n` +
+                c.messages.map(m => `${m.role === 'user' ? 'Tu' : nameOf(c.persona)}: ${m.content}`).join('\n')).join('\n\n');
+            el('a', {
+                href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })),
+                download: `nexus-conversazioni-${new Date().toLocaleDateString('sv')}.txt`  // 'sv' writes 2026-12-31
+            }).click();
+        };
+
+        // ---- Saving
+
+        const SAVE = {
+            'f-prompt': () => api('/api/prompt', { prompt: $('prompt').value }),
+            'f-voice': () => {
+                const [pitch, rate] = $('tone').value.split(',').map(Number);
+                return api('/api/config', { voice: $('voice').value, pitch, rate });
+            },
+            'f-model': () => api('/api/config', {
+                model_name: $('model').value,
+                temperature: Number($('temperature').value),
+                max_tokens: Number($('tokens').value),
+                api_key: $('key').value
+            }),
+            'f-wake': () => api('/api/device', { wake_word: $('wake-word').value, wake_sensitivity: Number($('sensitivity').value) }),
+            'f-city': () => api('/api/device/city', { city: $('city').value }),
+            'f-wifi': async () => {
+                const result = await api('/api/device/wifi', { ssid: $('ssid').value, password: $('wifi-password').value });
+                $('wifi-password').value = '';
+                return result;
+            },
+            'f-mcp': () => {
+                let servers;
+                try {
+                    servers = JSON.parse($('servers').value);
+                } catch (e) {
+                    throw new Error(`il testo non è JSON valido (${e.message}).`);
                 }
-                for (const c of savedChats) {
-                    const item = document.createElement('details');
-                    const summary = document.createElement('summary');
-                    summary.textContent = chatTitle(c);
-                    summary.style.cursor = 'pointer';
-                    item.appendChild(summary);
-                    for (const m of c.messages) {
-                        const line = document.createElement('div');
-                        line.style.margin = '0.35rem 0 0 1rem';
-                        line.textContent = (m.role === 'user' ? '🧑 ' : '🤖 ') + m.content;
-                        item.appendChild(line);
-                    }
-                    box.appendChild(item);
-                }
-            } catch (e) {
-                console.error("Errore caricamento conversazioni:", e);
+                return api('/api/mcp', servers);
             }
-        }
-        function downloadChats() {
-            const text = savedChats.map(c => `=== ${chatTitle(c)}\n` +
-                c.messages.map(m => (m.role === 'user' ? 'Tu: ' : 'Nexus: ') + m.content).join('\n')).join('\n\n');
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(new Blob([text || 'Nessuna conversazione'], { type: 'text/plain' }));
-            link.download = `nexus-conversazioni-${new Date().toISOString().slice(0, 10)}.txt`;
-            link.click();
-        }
+        };
 
-        async function sendWifi() {
+        // Applied but not permanent (no GitHub): the server says why
+        const report = (out, result, text) => say(out, result.warning || text, result.warning ? 'bad' : 'ok');
+
+        const UNSAVED = 'Modifiche non salvate.';
+
+        async function save(form) {
+            const out = statusOf(form);
+            delete form.dataset.dirty;
+            say(out, 'Salvo…');
             try {
-                const [res, data] = await postJson('/api/device/wifi', {
-                    ssid: document.getElementById('wifiSsidInput').value,
-                    password: document.getElementById('wifiPasswordInput').value
-                });
-                if (!res.ok) {
-                    showToast(data.error || "Errore nell'invio", true);
-                } else {
-                    document.getElementById('wifiPasswordInput').value = '';
-                    showToast("Rete in attesa: la scheda la prende entro 10 minuti.");
-                    loadDeviceSettings();
-                }
+                const result = await SAVE[form.id]();
+                if (!form.dataset.dirty) report(out, result, form.dataset.saved);
+                await load(form.dataset.load);  // shows what the server kept
+                render();
             } catch (e) {
-                showToast("Errore: " + e.message, true);
+                form.dataset.dirty = 1;
+                say(out, `Non salvato: ${e.message}`, 'bad');
             }
         }
 
-        // ---- Tool catalog
-        async function loadTools() {
-            try {
-                const res = await apiFetch('/api/tools');
-                if (!res.ok) return;
-                const box = document.getElementById('toolCatalog');
-                box.replaceChildren();
-                for (const tool of (await res.json()).tools) {
-                    const row = document.createElement('label');
-                    // Undo the page-wide label style (space-between, bold, muted) for these rows
-                    row.style.cssText = 'display: flex; gap: 0.75rem; align-items: flex-start; justify-content: flex-start; cursor: pointer; font-weight: 400; color: inherit; font-size: 0.95rem;';
-                    const box_ = document.createElement('input');
-                    box_.type = 'checkbox';
-                    box_.value = tool.id;
-                    box_.checked = tool.enabled && tool.available;
-                    box_.disabled = !tool.available;
-                    box_.style.cssText = 'width: auto; margin-top: 0.3rem;';
-                    const text = document.createElement('div');
-                    const name = document.createElement('strong');
-                    name.textContent = tool.name;
-                    const description = document.createElement('div');
-                    description.style.cssText = 'color: var(--text-muted); font-size: 0.85rem;';
-                    description.textContent = tool.description +
-                        (tool.available ? '' : ` Serve la chiave ${tool.needs} su Render (Environment).`);
-                    text.append(name, description);
-                    row.append(box_, text);
-                    box.appendChild(row);
-                }
-            } catch (e) {
-                console.error("Errore caricamento strumenti:", e);
-            }
+        function editPrompt(text) {
+            $('prompt').value = text;
+            $('prompt').dispatchEvent(new Event('input', { bubbles: true }));
         }
 
-        async function saveTools() {
-            try {
-                const enabled = [...document.querySelectorAll('#toolCatalog input:checked')].map(c => c.value);
-                const [res, data] = await postJson('/api/tools', { enabled });
-                if (!res.ok) showToast(data.error || "Errore nel salvataggio", true);
-                else if (data.persisted) showToast("Strumenti salvati: valgono dalla prossima conversazione.");
-                else showToast(data.warning, true);
-            } catch (e) {
-                showToast("Errore: " + e.message, true);
-            }
-        }
-
-        // Load / Save MCP
-        async function loadMCPConfig() {
-            try {
-                const res = await apiFetch('/api/mcp');
-                if (res.ok) {
-                    const data = await res.json();
-                    document.getElementById('mcpConfigText').value = JSON.stringify(data, null, 2);
-                }
-            } catch (e) {
-                console.error("Errore caricamento MCP:", e);
-            }
-        }
-
-        async function saveMCPConfig() {
-            try {
-                const text = document.getElementById('mcpConfigText').value;
-                const parsed = JSON.parse(text);
-                const res = await apiFetch('/api/mcp', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(parsed)
-                });
-                if (res.ok) {
-                    showToast("Server MCP salvati con successo!");
-                } else {
-                    showToast("Errore nel salvataggio MCP", true);
-                }
-            } catch (e) {
-                showToast("JSON MCP non valido: " + e.message, true);
-            }
-        }
-
-        // Live Chat History & Web Test
-        async function refreshChatHistory() {
-            try {
-                const res = await apiFetch('/api/status');
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.history && data.history.length > 0) {
-                        const feed = document.getElementById('chatFeed');
-                        feed.innerHTML = '';
-                        data.history.forEach(msg => {
-                            const div = document.createElement('div');
-                            div.className = `chat-msg ${msg.role}`;
-                            appendChatBubble(div, msg.content,
-                                `${msg.role === 'user' ? '👤 Utente (Microfono)' : '🤖 Assistente (Speaker)'} • ${msg.time || ''}`);
-                            feed.appendChild(div);
-                        });
-                        feed.scrollTop = feed.scrollHeight;
-                    }
-                }
-            } catch (e) {
-                console.error("Errore refresh chat:", e);
-            }
-        }
-
-        async function sendWebChat() {
-            const input = document.getElementById('chatInput');
-            const query = input.value.trim();
-            if (!query) return;
-
-            input.value = '';
-            const feed = document.getElementById('chatFeed');
-
-            // Append user msg immediately
-            const userDiv = document.createElement('div');
-            userDiv.className = 'chat-msg user';
-            appendChatBubble(userDiv, query, '👤 Browser • Inviato');
-            feed.appendChild(userDiv);
-            feed.scrollTop = feed.scrollHeight;
-
-            try {
-                const res = await apiFetch('/api/chat', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: query })
-                });
-                let data = {};
-                try { data = await res.json(); } catch (_) { /* risposta non JSON */ }
-                const aiDiv = document.createElement('div');
-                aiDiv.className = 'chat-msg assistant';
-                const reply = data.reply || `Errore HTTP ${res.status}`;
-                appendChatBubble(aiDiv, reply, res.ok ? '🤖 Assistente • Ora' : `⚠️ Errore ${res.status} • Ora`);
-                feed.appendChild(aiDiv);
-                feed.scrollTop = feed.scrollHeight;
-                if (!res.ok) showToast(reply, true);
-            } catch (e) {
-                showToast("Errore chat: " + e.message, true);
-            }
-        }
-
-        // Initialize on load
-        window.addEventListener('DOMContentLoaded', () => {
-            loadPrompt();
-            loadAIConfig();
-            loadMCPConfig();
-            loadTools();
-            loadDeviceSettings();
-            setInterval(refreshChatHistory, 3000);
+        document.addEventListener('input', event => {
+            const form = event.target.form;
+            if (!form?.dataset.load) return;
+            form.dataset.dirty = 1;
+            say(statusOf(form), UNSAVED);
+            showSteps();
         });
+
+        document.addEventListener('submit', async event => {
+            event.preventDefault();
+            const form = event.target;
+            if (form.dataset.busy) return;
+            form.dataset.busy = 1;
+            await (form.id === 'lock' ? unlock() : form.dataset.load ? save(form) : ask(form));
+            delete form.dataset.busy;
+        });
+
+        // Back to what the server has, not to the empty page
+        document.addEventListener('reset', async event => {
+            event.preventDefault();
+            const form = event.target;
+            delete form.dataset.dirty;
+            try {
+                await LOAD[form.dataset.load]();
+                say(statusOf(form), '');
+            } catch (e) {
+                form.dataset.dirty = 1;
+                say(statusOf(form), `Non ricaricato: ${e.message}`, 'bad');
+            }
+        });
+
+        // ---- Tools: every switch saves by itself
+
+        let savedTools = [], toolTurn = 0;
+
+        function toolRow(tool) {
+            const example = tool.description.match(/«[^»]*»/)?.[0] || '';
+            const rest = tool.description.replace(example, '').replace(/^[\s.,]+/, '');
+            const box = el('input', { type: 'checkbox', id: tool.id, checked: tool.enabled && tool.available, disabled: !tool.available });
+            box.setAttribute('role', 'switch');
+            box.setAttribute('aria-label', tool.name);
+            const note = el('small', { textContent: rest });
+            if (!tool.available) note.append(' ', el('b', { textContent: `Serve la chiave ${tool.needs} su Render (Environment).` }));
+            const state = el('span');
+            state.setAttribute('role', 'status');
+            box.onchange = () => setTool(tool, box.checked, state);
+            return el('label', { className: 'tool' }, el('span', {}, el('b', { textContent: tool.name }), ' ', state),
+                el('span', { className: 'words spoken', textContent: example }), note, box);
+        }
+
+        function setTool(tool, on, out) {
+            tool.enabled = on;
+            const turn = ++toolTurn;
+            say(out, 'Salvo…');
+            setTimeout(async () => {
+                if (turn !== toolTurn) return say(out, '');  // another switch was touched: its request carries this one too
+                const enabled = tools.filter(t => t.enabled).map(t => t.id);
+                try {
+                    const result = await api('/api/tools', { enabled });
+                    savedTools = enabled;
+                    report(out, result, 'Salvato');
+                } catch (e) {
+                    if (turn !== toolTurn) return say(out, '');
+                    for (const t of tools) {
+                        t.enabled = savedTools.includes(t.id);
+                        $(t.id).checked = t.enabled && t.available;
+                    }
+                    say(out, `Non salvato: ${e.message}`, 'bad');
+                }
+            }, 600);
+        }
+
+        // ---- Sections: the address says which one is open, so the phone's back button works
+
+        const sections = [...document.querySelectorAll('main > section')];
+
+        function show() {
+            const open = sections.find(s => `#${s.id}` === location.hash) || sections[0];
+            for (const section of sections) section.hidden = section !== open;
+            for (const link of document.querySelectorAll('nav a')) {
+                if (link.hash === `#${open.id}`) link.setAttribute('aria-current', 'page');
+                else link.removeAttribute('aria-current');
+            }
+            scrollTo(0, 0);
+            $('feed').scrollTop = $('feed').scrollHeight;
+        }
+
+        addEventListener('hashchange', show);
+        show();
+
+        document.addEventListener('visibilitychange', () => {
+            for (const id of everything) todo.add(id);  // something may have changed from another device
+            tick();
+        });
+        setInterval(tick, 3000);
+        tick();
     </script>
 </body>
 </html>

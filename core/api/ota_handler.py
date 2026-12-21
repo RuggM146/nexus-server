@@ -11,7 +11,7 @@ from aiohttp import web
 
 from core.auth import AuthManager
 from core.utils.util import get_local_ip, get_vision_url
-from core.console_settings import device_settings_for
+from core.console_settings import board_seen, device_settings_for
 from core.api.base_handler import BaseHandler
 
 TAG = __name__
@@ -300,6 +300,8 @@ class OTAHandler(BaseHandler):
 
             # Nexus: wake word and Wi-Fi chosen in the web console (core/console_settings.py)
             return_json["nexus"] = device_settings_for(self.config, device_id)
+            board = data_json.get("board") if isinstance(data_json, dict) else None
+            board_seen(device_version, board.get("sd_songs") if isinstance(board, dict) else None)
 
             # Now check firmware files for updates
             try:

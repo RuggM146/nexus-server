@@ -1,9 +1,10 @@
 """Italian news: the ANSA RSS feeds (free, no key)."""
 
+import asyncio
 import re
 import xml.etree.ElementTree as ET
 
-import httpx
+from plugins_func.functions._shared import MAX_S, web_client
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
 from typing import TYPE_CHECKING
 
@@ -55,12 +56,12 @@ def headlines(rss: bytes, count=6):
 async def get_news(conn: "ConnectionHandler", category: str = "principali"):
     category = category if category in FEEDS else "principali"
     try:
-        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "NexusVoiceAssistant/1.0"}) as client:
-            response = await client.get(ANSA + FEEDS[category])
+        async with web_client() as client:
+            response = await asyncio.wait_for(client.get(ANSA + FEEDS[category]), MAX_S)
             response.raise_for_status()
         lines = headlines(response.content)
     except Exception as e:
-        conn.logger.bind(tag=__name__).error(f"ANSA {category}: {e}")
+        conn.logger.bind(tag=__name__).error(f"ANSA {category}: {e!r}")
         return ActionResponse(Action.REQLLM, "Le notizie non sono raggiungibili in questo momento.", None)
     return ActionResponse(
         Action.REQLLM,

@@ -157,7 +157,7 @@ class UnifiedServer:
             with open(html_path, "r", encoding="utf-8") as f:
                 content = f.read()
             return web.Response(text=content, content_type="text/html", charset="utf-8")
-        return web.Response(text="<h1>XiaoZhi Control Center</h1>", content_type="text/html")
+        return web.Response(text="<h1>Nexus</h1>", content_type="text/html")
 
     async def handle_get_config(self, request: web.Request) -> web.Response:
         # Never send API keys to the browser in clear text.
@@ -243,8 +243,11 @@ class UnifiedServer:
 
     async def handle_get_device(self, request: web.Request) -> web.Response:
         wifi = console_settings.pending_wifi
+        device = self.config.get("nexus_device") or {}
         return web.json_response({
-            **(self.config.get("nexus_device") or {}),
+            "wake_word": device.get("wake_word", ""),
+            "wake_sensitivity": device.get("wake_sensitivity", 3),
+            **console_settings.board_state,
             "city": self.config.get("plugins", {}).get("get_weather", {}).get("default_location", ""),
             "device_id": console_settings.last_device_id,
             # never the password
@@ -258,12 +261,12 @@ class UnifiedServer:
             return web.json_response({"success": False, "error": "JSON atteso"}, status=400)
         data = data if isinstance(data, dict) else {}
         wake_word = " ".join(str(data.get("wake_word", "")).lower().split())
-        threshold = data.get("wake_threshold")
-        error = console_settings.wake_word_error(wake_word, threshold)
+        sensitivity = data.get("wake_sensitivity")
+        error = console_settings.wake_word_error(wake_word, sensitivity)
         if error:
             return web.json_response({"success": False, "error": error}, status=400)
         async with self.config_lock:
-            self.config["nexus_device"] = {"wake_word": wake_word, "wake_threshold": threshold}
+            self.config["nexus_device"] = {"wake_word": wake_word, "wake_sensitivity": sensitivity}
             # The board sends the wake word as text: the server stays silent on it (listenMessageHandler)
             self.config["wakeup_words"] = [wake_word.replace(" ", "")]
             result = await self._persist_settings()
@@ -414,6 +417,7 @@ class UnifiedServer:
         device_id = request.headers.get("device-id") or request.query.get("device-id")
         if device_id:
             self.last_connected_device = device_id
+            console_settings.board_seen()
             adapter.request.headers["device-id"] = device_id
         if "client-id" in request.query:
             adapter.request.headers["client-id"] = request.query["client-id"]

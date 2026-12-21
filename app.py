@@ -14,6 +14,7 @@ from core.utils.util import get_local_ip, validate_mcp_endpoint
 from core.http_server import SimpleHttpServer
 from core.websocket_server import WebSocketServer
 from core.utils.util import check_ffmpeg_installed
+from core.console_settings import fetch_settings
 from core.utils.gc_manager import get_gc_manager
 from core.handle.helloHandle import preheat_wakeup_audio_cache
 
@@ -51,6 +52,10 @@ async def monitor_stdin():
 
 async def main():
     check_ffmpeg_installed()
+    try:
+        await fetch_settings()
+    except Exception as e:
+        logger.bind(tag=TAG).warning(f"Console settings not updated from GitHub, using the deployed ones: {e}")
     config = await load_config()
 
     # auth_key优先级：配置文件server.auth_key > manager-api.secret > 自动生成

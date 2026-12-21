@@ -66,10 +66,11 @@ MET_SYMBOLS = {
 
 async def _get_json(client, url, params):
     response = await client.get(url, params=params)
-    # The body says why: {"error": true, "reason": "Daily API request limit exceeded..."}
-    if not response.is_success or '"error":true' in response.text:
+    data = response.json() if response.is_success else None
+    if data is None or "error" in data:
+        # The body says why: {"error": true, "reason": "Daily API request limit exceeded..."}
         raise RuntimeError(f"{response.status_code} {response.text[:200]}")
-    return response.json()
+    return data
 
 
 async def _find_place(client, location):
@@ -139,7 +140,8 @@ async def _open_meteo(client, place):
 
 
 async def _met_norway(client, place):
-    """MET Norway gives hours, then blocks of six, in UTC: they are gathered here into local days."""
+    """MET Norway gives hours, then blocks of six, in UTC: they are gathered here into local days.
+    It starts from the current hour, so today is only what is left of it."""
     data = await _get_json(client, "https://api.met.no/weatherapi/locationforecast/2.0/compact",
                            {"lat": round(place["latitude"], 4), "lon": round(place["longitude"], 4)})
     now, days = None, {}

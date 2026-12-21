@@ -351,11 +351,16 @@ def test_save_settings_commits_to_github(tmp_path, monkeypatch):
         try:
             assert await console_settings.save_settings(config) is True
             assert await console_settings.save_settings(config) is True  # unchanged: no commit
+            # A restart comes back with the old file: the saved one replaces it
+            (tmp_path / "data" / "console.yaml").write_text("prompt: vecchio", encoding="utf-8")
+            await console_settings.fetch_settings()
         finally:
             await fake.close()
 
     asyncio.run(run())
     assert len(puts) == 1 and "sha" not in puts[0]
+    assert "[skip render]" in puts[0]["message"]  # saving must not restart the server
+    assert "Sei Platone." in (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")
     committed = yaml.safe_load(base64.b64decode(puts[0]["content"]))
     assert committed == {"prompt": "Sei Platone.", "LLM": {"L": {"model_name": "m"}}}
 
@@ -366,21 +371,27 @@ def test_board_settings_and_wifi_handoff(unified, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(console_settings, "pending_wifi", {})
     monkeypatch.setattr(console_settings, "last_device_id", None)
+    monkeypatch.setattr(console_settings, "board_state", {"version": None, "last_seen": None, "sd": None})
     server = make_server(unified, None)
 
     async def run():
         client = await _client(server)
         try:
-            res = await client.post("/api/device", json={"wake_word": "Ciao 2", "wake_threshold": 15}, headers=TOKEN)
-            assert res.status == 400
-            res = await client.post("/api/device", json={"wake_word": " Hey  Nexus ", "wake_threshold": 12}, headers=TOKEN)
+            for wrong in ({"wake_word": "Ciao 2", "wake_sensitivity": 3}, {"wake_word": "nexus", "wake_sensitivity": 6},
+                          {"wake_word": "nexus", "wake_sensitivity": [3]}, {"wake_word": "nexus"}):
+                res = await client.post("/api/device", json=wrong, headers=TOKEN)
+                assert res.status == 400
+            res = await client.post("/api/device", json={"wake_word": " Hey  Nexus ", "wake_sensitivity": 2}, headers=TOKEN)
             assert res.status == 200
             # No board has checked in yet: nowhere to send the network
             res = await client.post("/api/device/wifi", json={"ssid": "Casa", "password": "segreta123"}, headers=TOKEN)
             assert res.status == 409
 
             assert console_settings.device_settings_for(server.config, "board") == {
-                "wake_word": "hey nexus", "wake_threshold": 12, "wake_phonemes": "fm NfKSoS"}
+                "wake_word": "hey nexus", "wake_threshold": 15, "wake_cutoff": 95, "wake_phonemes": "fm NfKSoS"}
+            # Settings saved before the levels existed; "nexus" scores very low in the general model
+            old = console_settings.device_settings_for({"nexus_device": {"wake_word": "nexus", "wake_threshold": 2}}, "board")
+            assert (old["wake_threshold"], old["wake_cutoff"]) == (2, 90)
             res = await client.post("/api/device/city", json={"city": " "}, headers=TOKEN)
             assert res.status == 400
             res = await client.post("/api/device/city", json={"city": " Milano "}, headers=TOKEN)
@@ -392,6 +403,13 @@ def test_board_settings_and_wifi_handoff(unified, tmp_path, monkeypatch):
 
             res = await client.get("/api/device", headers=TOKEN)
             assert "segreta123" not in await res.text()
+            state = await res.json()
+            assert state["wake_sensitivity"] == 2 and state["last_seen"] is None and state["sd"] is None
+            for songs, sd in ((34, {"present": True, "songs": 34}), (-1, {"present": False, "songs": 0}), (None, None)):
+                console_settings.board_seen("2.8.0", songs)
+                console_settings.board_seen()  # a conversation: it says nothing about the card
+                state = await (await client.get("/api/device", headers=TOKEN)).json()
+                assert (state["version"], state["sd"]) == ("2.8.0", sd) and state["last_seen"] > 0
         finally:
             await client.close()
 

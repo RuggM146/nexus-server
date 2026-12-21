@@ -20,5 +20,5 @@ def web_client(timeout=MAX_S):
 
 def italian_date(day):
     """«2 gennaio», with the year only when it is not this one."""
-    return (f"{'1º' if day.day == 1 else day.day} {MONTHS[day.month - 1]}"
+    return (f"{'primo' if day.day == 1 else day.day} {MONTHS[day.month - 1]}"
             + (f" {day.year}" if day.year != date.today().year else ""))
