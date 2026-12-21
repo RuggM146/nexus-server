@@ -51,32 +51,46 @@ def _run(config):
                     usage = d.get("usage") or usage
         u = {k: v for k, v in (usage or {}).items() if isinstance(v, int)}
         log.info(f"PROBE {label} {model} headers {head_t:.2f} first {first or -1:.2f} end {time.monotonic()-t:.2f} cpu {time.thread_time()-c:.3f} chunks {chunks} {u} {text[:60]!r}")
-    m = llm["model_name"]
-    for label, model, prompt, extra in [
-        ("warm", m, short, {}), ("long", m, long_prompt, {}), ("short", m, short, {}),
-        ("short-none", m, short, {"reasoning_effort": "none"}), ("short-minimal", m, short, {"reasoning_effort": "minimal"}),
-        ("short-low", m, short, {"reasoning_effort": "low"}), ("long-minimal", m, long_prompt, {"reasoning_effort": "minimal"}),
-        ("short", "gemini-3.1-flash-lite", short, {}), ("short", "gemini-2.5-flash-lite", short, {}),
-        ("short", "gemini-flash-latest", short, {}), ("short-minimal", "gemini-flash-latest", short, {"reasoning_effort": "minimal"}),
-        ("again", m, short, {})]:
-        try:
-            ask(label, model, prompt, extra)
-        except Exception as e:
-            log.info(f"PROBE {label} {model} {type(e).__name__} {str(e)[:160]}")
-    import openai
-    oc = openai.OpenAI(api_key=llm["api_key"], base_url=llm["base_url"])
-    for i in range(3):
-        t, c = time.monotonic(), time.thread_time()
-        s = oc.chat.completions.create(model=m, stream=True, tools=tools, messages=[{"role": "system", "content": short}, {"role": "user", "content": "Come stai?"}])
-        h = time.monotonic() - t; first = None
-        for ch in s:
-            first = first or time.monotonic() - t
-        log.info(f"PROBE openai-client headers {h:.2f} first {first:.2f} end {time.monotonic()-t:.2f} cpu {time.thread_time()-c:.3f}")
     key = os.environ.get("GROQ_API_KEY")
-    if key:
-        gh = {"Authorization": f"Bearer {key}"}
-        r = client.get("https://api.groq.com/openai/v1/models", headers=gh)
-        log.info("PROBE groq models: " + " ".join(m["id"] for m in r.json().get("data", [])))
+    from concurrent.futures import ThreadPoolExecutor
+    def timed(model, question="Qual è la capitale del Portogallo?", groq=False, extra=None):
+        url, h = ("https://api.groq.com/openai/v1", {"Authorization": f"Bearer {key}"}) if groq else (base, head)
+        body = {"model": model, "stream": True, "max_tokens": 400, "temperature": 0.7, "tools": tools,
+                "messages": [{"role": "system", "content": short}, {"role": "user", "content": question}], **(extra or {})}
+        t = time.monotonic(); text = ""; first = None
+        try:
+            with client.stream("POST", url + "/chat/completions", json=body, headers=h) as r:
+                if r.status_code != 200:
+                    return f"HTTP{r.status_code} {r.read().decode()[:90]!r}", ""
+                for line in r.iter_lines():
+                    if line.startswith("data: {"):
+                        delta = (json.loads(line[6:]).get("choices") or [{}])[0].get("delta", {})
+                        if delta.get("content") or delta.get("tool_calls"):
+                            first = first or time.monotonic() - t
+                        text += delta.get("content") or "".join((c.get("function") or {}).get("name", "") + str((c.get("function") or {}).get("arguments", "")) for c in delta.get("tool_calls") or [])
+        except Exception as e:
+            return type(e).__name__, ""
+        return f"{first or -1:.2f}", text
+    pool = ThreadPoolExecutor(4)
+    models = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
+    seen = {m: [] for m in models + ["pair", "groq120", "groq20", "qwen"]}
+    for round in range(5):
+        for m in models:
+            seen[m].append(timed(m)[0])
+        a, b = pool.submit(timed, models[0]), pool.submit(timed, models[0])
+        seen["pair"].append(a.result()[0] + "/" + b.result()[0])
+        if round < 3:
+            seen["groq120"].append(timed("openai/gpt-oss-120b", groq=True, extra={"reasoning_effort": "low"})[0])
+            seen["groq20"].append(timed("openai/gpt-oss-20b", groq=True, extra={"reasoning_effort": "low"})[0])
+            seen["qwen"].append(timed("qwen/qwen3.8-27b", groq=True)[0])
+        time.sleep(12)
+    for m, v in seen.items():
+        log.info(f"PROBE2 {m}: " + " ".join(v))
+    for q in ("Che tempo fa domani a Roma?", "Raccontami in breve chi era Platone.", "Mettimi un po' di jazz alla radio"):
+        for m, g, e in ((models[0], False, None), (models[2], False, None), ("openai/gpt-oss-120b", True, {"reasoning_effort": "low"}), ("qwen/qwen3.8-27b", True, None)):
+            r = timed(q and m, q, g, e)
+            log.info(f"PROBE3 {m} {q[:12]} {r[0]} {r[1][:260]!r}")
+        time.sleep(15)
     log.info("PROBE done")
 
 def start(config):
