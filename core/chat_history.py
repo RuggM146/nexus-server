@@ -43,6 +43,8 @@ def restore_dialogue(device_id, persona, dialogue):
     # A new personality starts a new chat: Platone should not inherit Socrate's replies
     if saved and saved[0] == persona and time.time() - saved[2] < CHAT_IDLE_RESET_S:
         restored = _chat_messages(saved[1])[-CHAT_MAX_MESSAGES:]
+        while restored and restored[0].role != "user":
+            restored.pop(0)  # the model refuses a tool's answer without its call
         dialogue.dialogue.extend(restored)
     elif saved:
         _archive_chat(device_id, saved[0], saved[1], saved[2])

@@ -219,7 +219,9 @@ def test_backup_model_answers_when_the_main_one_does_not(stubs, monkeypatch, sec
 @pytest.mark.parametrize("first, second, asked, frames", [
     ("Che ore sono?", None, 1, 8),       # a question: over as soon as its text is ready
     ("Metti un po' di jazz.", None, 1, 17),  # otherwise it waits for the whole pause (1 s)
-    ("", "Metti un po' di jazz.", 2, 17),    # the early request failed: one more try
+    (None, "Metti un po' di jazz.", 2, 17),  # the early request failed: one more try
+    ("", None, 1, 17),                       # only a noise: no second request, no answer
+    (None, None, 2, 17),                     # every model failed: it says so
 ])
 def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second, asked, frames):
     import asyncio
@@ -234,6 +236,13 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
 
     monkeypatch.setitem(sys.modules, "core.handle.receiveAudioHandle",
                         types.SimpleNamespace(startToChat=start_to_chat, handleAudioMessage=None))
+    async def send_stt_message(conn, text):
+        pass
+
+    spoken = []
+    monkeypatch.setitem(sys.modules, "core.handle.sendAudioHandle", types.SimpleNamespace(send_stt_message=send_stt_message))
+    monkeypatch.setitem(sys.modules, "core.handle.intentHandler",
+                        types.SimpleNamespace(speak_txt=lambda conn, text: spoken.append(text)))
     monkeypatch.setitem(sys.modules, "core.handle.reportHandle",
                         types.SimpleNamespace(enqueue_asr_report=lambda *a: None, enqueue_tts_report=None))
     base = importlib.import_module("core.providers.asr.base")
@@ -250,14 +259,14 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
             return answers[len(requests) - 1], None
 
     conn = types.SimpleNamespace(client_listen_mode="auto", asr_audio=[], client_have_voice=True, client_voice_stop=False,
-                                 vad_silence_ms=0, early_text=None, session_id="s", voiceprint_provider=None, asr=ASR())
+                                 vad_silence_ms=0, early_text=None, config={"system_error_response": "Riprova."}, session_id="s", voiceprint_provider=None, asr=ASR())
     conn.reset_audio_states = lambda: conn.asr_audio.clear()
 
     async def talk():
         silent = 0
         for _ in range(20):
             await conn.asr.receive_audio(conn, b"\0" * 1920, True)
-        while not heard:
+        while conn.asr_audio:
             silent += 1
             conn.vad_silence_ms = silent * 60
             conn.client_voice_stop = conn.client_voice_stop or conn.vad_silence_ms >= 1000
@@ -266,16 +275,20 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
         return silent
 
     assert asyncio.run(talk()) == frames
-    assert heard == [second or first] and len(requests) == asked
+    assert heard == [t for t in [second or first] if t] and len(requests) == asked
+    assert spoken == (["Riprova."] if first is None and second is None else [])
 
 
-@pytest.mark.parametrize("working, models", [
-    ("whisper-a", ["whisper-a"]),
-    ("whisper-b", ["whisper-a", "whisper-b"]),
-    ("gemini", ["whisper-a", "whisper-b", "gemini"]),
+@pytest.mark.parametrize("working, offline, models", [
+    ("whisper-a", False, ["whisper-a"]),
+    ("whisper-b", False, ["whisper-a", "whisper-b"]),
+    ("gemini", False, ["whisper-a", "whisper-b", "gemini"]),
+    ("gemini", True, ["whisper-a", "gemini"]),  # no answer at all: the same server is not asked twice
+    (None, False, ["whisper-a", "whisper-b", "gemini"]),
 ])
-def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, working, models):
+def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, working, offline, models):
     import asyncio
+    import requests
     from core.providers.asr import openai as provider
 
     asked = []
@@ -283,6 +296,8 @@ def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, workin
     def post(url, data=None, json=None, **_):
         model = (data or json)["model"]
         asked.append(model)
+        if offline and data or working is None and json:
+            raise requests.ReadTimeout("no answer")
         answer = {"text": "Che ore sono?"} if data else {"choices": [{"message": {"content": "Che ore sono?\n"}}]}
         return types.SimpleNamespace(status_code=200 if model == working else 429, text="limit",
                                      json=lambda: answer, raise_for_status=lambda: None)
@@ -294,4 +309,4 @@ def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, workin
                                 "backup_models": ["whisper-b"],
                                 "chat_backup": {"url": "g", "api_key": "k", "model_name": "gemini", "prompt": "p"}}, True)
     text, _ = asyncio.run(asr.speech_to_text([], "s", types.SimpleNamespace(file_path=str(wav))))
-    assert text == "Che ore sono?" and asked == models
+    assert text == ("Che ore sono?" if working else None) and asked == models

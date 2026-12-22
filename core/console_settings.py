@@ -147,7 +147,7 @@ board_state = {"version": None, "last_seen": None, "sd": None}  # what it said t
 # the lowest score of its general model, in %, and the lowest probability of the model trained
 # for "nexus" (firmware 2.8.0). The general model gives "nexus" very low scores.
 WAKE_THRESHOLDS = {1: 20, 2: 15, 3: 10, 4: 6, 5: 3}
-WAKE_CUTOFFS = {1: 90, 2: 80, 3: 70, 4: 60, 5: 50}
+WAKE_CUTOFFS = {1: 95, 2: 90, 3: 80, 4: 70, 5: 50}
 
 
 def wake_word_error(wake_word, sensitivity):

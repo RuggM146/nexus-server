@@ -93,6 +93,7 @@ async def _search_tavily(api_key: str, query: str, max_results: int) -> str:
     logger.bind(tag=TAG).debug(f"Tavily搜索请求 | URL: {url} | payload: {payload}")
     async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
         response = await client.post(url, json=payload, headers=headers)
+    response.raise_for_status()
     data = response.json()
     logger.bind(tag=TAG).debug(f"Tavily搜索响应 | status: {response.status_code} | data: {data}")
 

@@ -15,8 +15,10 @@ from abc import ABC, abstractmethod
 from config.logger import setup_logging
 from core.providers.asr.dto.dto import InterfaceType
 from core.handle.receiveAudioHandle import startToChat
+from core.handle.intentHandler import speak_txt
 from core.handle.reportHandle import enqueue_asr_report
-from core.utils.util import remove_punctuation_and_length
+from core.handle.sendAudioHandle import send_stt_message
+from core.utils.util import get_system_error_response, remove_punctuation_and_length
 from core.handle.receiveAudioHandle import handleAudioMessage
 from typing import Optional, Tuple, List, NamedTuple, TYPE_CHECKING
 
@@ -90,6 +92,7 @@ class ASRProviderBase(ABC):
             if conn.asr.interface_type != InterfaceType.STREAM and conn.client_voice_stop:
                 # 直接使用asr_audio中的PCM数据
                 pcm_bytes = b"".join(conn.asr_audio)
+                conn.asr_audio = []  # a "listen stop" arriving meanwhile would answer the same audio twice
                 # 检查是否有足够的音频数据（每帧1920字节，15帧约28800字节）
                 if len(pcm_bytes) > 1920 * 15:
                     await self.handle_voice_stop(conn, [pcm_bytes])
@@ -97,7 +100,7 @@ class ASRProviderBase(ABC):
 
     async def _transcribe(self, conn: "ConnectionHandler", audio: List[bytes]):
         early = await conn.early_text if conn.early_text else (None, None)
-        return early if early[0] else await self.speech_to_text_wrapper(audio, conn.session_id)
+        return early if early[0] is not None else await self.speech_to_text_wrapper(audio, conn.session_id)
 
     # 处理语音停止
     async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes]):
@@ -132,9 +135,11 @@ class ASRProviderBase(ABC):
             # 记录识别结果 - 检查是否为异常
             if isinstance(asr_result, Exception):
                 logger.bind(tag=TAG).error(f"ASR识别失败: {asr_result}")
-                raw_text = ""
+                raw_text = None
             else:
                 raw_text, _ = asr_result
+            failed = raw_text is None
+            raw_text = raw_text or ""
 
             if isinstance(voiceprint_result, Exception):
                 logger.bind(tag=TAG).error(f"声纹识别失败: {voiceprint_result}")
@@ -185,6 +190,11 @@ class ASRProviderBase(ABC):
                 enqueue_asr_report(conn, enhanced_text, audio_snapshot)
                 # 使用自定义模块进行上报
                 await startToChat(conn, enhanced_text)
+            elif failed:  # say so: silence looks like a question not heard
+                conn.sentence_id = uuid.uuid4().hex
+                conn.client_abort = False
+                await send_stt_message(conn, "")
+                speak_txt(conn, get_system_error_response(conn.config))
         except Exception as e:
             logger.bind(tag=TAG).error(f"处理语音停止失败: {e}")
             import traceback

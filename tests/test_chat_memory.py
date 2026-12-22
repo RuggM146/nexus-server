@@ -41,6 +41,16 @@ def test_chat_carries_on_until_an_hour_of_silence(monkeypatch):
     assert fourth.dialogue == []
 
 
+def test_a_long_chat_restarts_from_a_question(monkeypatch):
+    monkeypatch.setattr(chat_history, "_chats", {})
+    first, second = Dialogue(), Dialogue()
+    chat_history.restore_dialogue("dev", "Sei Socrate.", first)
+    first.dialogue += [Message(role=r, content=r) for r in ("user", "assistant", "tool", "assistant") * 20]
+    first.dialogue += [Message(role="user", content="ciao"), Message(role="assistant", content="ciao")]
+    assert chat_history.restore_dialogue("dev", "Sei Socrate.", second) == len(second.dialogue) == 58
+    assert second.dialogue[0].role == "user"  # not a tool's answer without its call
+
+
 def test_finished_chats_are_archived(monkeypatch):
     monkeypatch.setattr(chat_history, "_chats", {})
     monkeypatch.setattr(chat_history, "_archive", chat_history.deque(maxlen=5))

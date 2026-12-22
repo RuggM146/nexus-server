@@ -44,21 +44,27 @@ class ASRProvider(ASRProviderBase):
                 audio = audio_file.read()
 
             start_time = time.time()
+            response = None
             for model in [self.model, *self.backup_models]:
-                # In a thread: the server's loop goes on sending and receiving audio meanwhile
-                response = await asyncio.to_thread(
-                    SESSION.post, self.api_url, files={"file": ("audio.wav", audio)}, data={**data, "model": model},
-                    headers={"Authorization": f"Bearer {self.api_key}"}, timeout=10,
-                )
+                try:
+                    # In a thread: the server's loop goes on sending and receiving audio meanwhile
+                    response = await asyncio.to_thread(
+                        SESSION.post, self.api_url, files={"file": ("audio.wav", audio)}, data={**data, "model": model},
+                        headers={"Authorization": f"Bearer {self.api_key}"}, timeout=6,
+                    )
+                except requests.RequestException as e:
+                    logger.bind(tag=TAG).warning(f"{model}: {e}")
+                    break  # the other models are on the same server
                 if response.status_code == 200:
                     break
                 logger.bind(tag=TAG).warning(f"{model}: {response.status_code} - {response.text[:300]}")
 
-            if response.status_code != 200 and self.chat_backup.get("api_key"):
+            answered = response is not None and response.status_code == 200
+            if not answered and self.chat_backup.get("api_key"):
                 text = await asyncio.to_thread(self._ask_chat_model, audio)
                 logger.bind(tag=TAG).info(f"Heard by {self.chat_backup['model_name']} in {time.time() - start_time:.2f} s: {text}")
                 return text, file_path
-            if response.status_code == 200:
+            if answered:
                 result = response.json()
                 text = result.get("text", "")
                 scores = [(round(s.get("no_speech_prob", 0), 3), round(s.get("avg_logprob", 0), 2))
@@ -66,11 +72,11 @@ class ASRProvider(ASRProviderBase):
                 logger.bind(tag=TAG).info(f"Heard in {time.time() - start_time:.2f} s: {text} {scores}")
                 return text, file_path
             else:
-                raise Exception(f"API请求失败: {response.status_code} - {response.text}")
+                raise Exception("API请求失败: no model answered")
                 
         except Exception as e:
             logger.bind(tag=TAG).error(f"语音识别失败: {e}")
-            return "", None
+            return None, None  # None = failed, "" = no words heard
 
     def _ask_chat_model(self, audio: bytes) -> str:
         """A chat model that also listens, for when the transcription models are out of quota."""
