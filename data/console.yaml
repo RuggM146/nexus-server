@@ -16,7 +16,9 @@ LLM:
     max_tokens: 500
 TTS:
   EdgeTTS:
-    voice: it-IT-DiegoNeural
+    voice: en-AU-WilliamMultilingualNeural
+    pitch: -15
+    rate: -15
 nexus_device:
   wake_word: nexus
   wake_threshold: 2
