@@ -401,10 +401,10 @@ def test_board_settings_and_wifi_handoff(unified, tmp_path, monkeypatch):
             assert res.status == 409
 
             assert console_settings.device_settings_for(server.config, "board") == {
-                "wake_word": "hey nexus", "wake_threshold": 15, "wake_cutoff": 95, "wake_phonemes": "fm NfKSoS"}
+                "wake_word": "hey nexus", "wake_threshold": 15, "wake_cutoff": 80, "wake_phonemes": "fm NfKSoS"}
             # Settings saved before the levels existed; "nexus" scores very low in the general model
             old = console_settings.device_settings_for({"nexus_device": {"wake_word": "nexus", "wake_threshold": 2}}, "board")
-            assert (old["wake_threshold"], old["wake_cutoff"]) == (2, 90)
+            assert (old["wake_threshold"], old["wake_cutoff"]) == (2, 70)
             res = await client.post("/api/device/city", json={"city": " "}, headers=TOKEN)
             assert res.status == 400
             res = await client.post("/api/device/city", json={"city": " Milano "}, headers=TOKEN)
