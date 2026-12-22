@@ -78,11 +78,11 @@ LLM:
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
     model_name: gemini-3.1-flash-lite  # inizia a rispondere in 0,5-0,8 s; "latest" (3.5) sul piano gratuito in 1-5 s
     api_key: ""  # da variabile d'ambiente GEMINI_API_KEY
-    backup:  # risponde lui se Gemini non ha iniziato entro 0,9 s o dà errore
+    backup:  # risponde lui se Gemini non ha iniziato entro 1,6 s o dà errore
       base_url: https://api.groq.com/openai/v1
       model_name: openai/gpt-oss-120b
       api_key: ""  # da variabile d'ambiente GROQ_API_KEY
-      params: {reasoning_effort: low}
+      params: {reasoning_effort: low, extra_body: {include_reasoning: false}}
     temperature: 0.7
     max_tokens: 300
 

@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 TAG = __name__
 logger = setup_logging()
 
-BACKUP_AFTER = 0.9  # seconds the main model has to start answering
+BACKUP_AFTER = 1.6  # seconds the main model has to start answering: the backup is worse with the tools
 CALLS = ThreadPoolExecutor(8, thread_name_prefix="llm")
 
 # 需要禁用思考模式的平台域名及其对应参数（默认关闭思考模式）
@@ -34,6 +34,16 @@ def _plain_tool_calls(messages):
     return [
         {**m, "tool_calls": [{k: call[k] for k in ("id", "type", "function")} for call in m["tool_calls"]]}
         if m.get("tool_calls") else m
+        for m in messages
+    ]
+
+
+def _signed_tool_calls(messages):
+    """Gemini refuses the tool calls the backup made, unsigned: this is the placeholder Google documents."""
+    signature = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+    return [
+        {**m, "tool_calls": [{**call, "extra_content": signature} for call in m["tool_calls"]]}
+        if m.get("tool_calls") and not any(call.get("extra_content") for call in m["tool_calls"]) else m
         for m in messages
     ]
 
@@ -92,11 +102,13 @@ class LLMProvider(LLMProviderBase):
             logger.bind(tag=TAG).error(model_key_msg)
         # By default a connection idle for 5 s is closed: every question paid for a new one
         http = openai.DefaultHttpxClient(limits=httpx.Limits(max_connections=20, keepalive_expiry=120))
-        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout, http_client=http)
         self.backup = config.get("backup") or {}
+        # With a backup nobody retries: out of quota, Groq asks to wait up to a minute, in silence
+        retries = {"max_retries": 0} if self.backup.get("api_key") else {}
+        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout, http_client=http, **retries)
         if self.backup.get("api_key"):
             self.backup_client = openai.OpenAI(api_key=self.backup["api_key"], base_url=self.backup["base_url"],
-                                               timeout=custom_timeout, http_client=http)
+                                               timeout=custom_timeout, http_client=http, **retries)
 
     @staticmethod
     def normalize_dialogue(dialogue):
@@ -138,7 +150,10 @@ class LLMProvider(LLMProviderBase):
 
     def _create(self, request_params):
         """The stream of the model that starts first: the backup is asked only if the main one is slow or fails."""
-        calls = [CALLS.submit(self.client.chat.completions.create, **request_params)]
+        params = request_params
+        if "googleapis.com" in self.base_url:
+            params = {**params, "messages": _signed_tool_calls(params["messages"])}
+        calls = [CALLS.submit(self.client.chat.completions.create, **params)]
         if self.backup.get("api_key"):
             wait(calls, BACKUP_AFTER)
             if not calls[0].done() or calls[0].exception():

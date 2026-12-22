@@ -194,6 +194,7 @@ def test_backup_model_answers_when_the_main_one_does_not(stubs, monkeypatch, sec
 
     monkeypatch.setattr(provider, "BACKUP_AFTER", 0.2)
     llm = object.__new__(provider.LLMProvider)
+    llm.base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
     llm.client, main = _model("main", seconds, fails)
     llm.backup_client, backup = _model("backup", 0.0)
     llm.backup = {"api_key": "k", "model_name": "other", "params": {"reasoning_effort": "low"}}
@@ -201,6 +202,10 @@ def test_backup_model_answers_when_the_main_one_does_not(stubs, monkeypatch, sec
     start = time.time()
     assert list(llm._create({"model": "m", "messages": [{"role": "assistant", "tool_calls": [call]}]})) == [answers]
     assert time.time() - start < waited + 0.1
+    # Gemini's own calls keep their signature, the backup's get the placeholder
+    assert main[0]["messages"][0]["tool_calls"][0] == call
+    signed = provider._signed_tool_calls(backup[0]["messages"] if backup else [])
+    assert all(c["extra_content"]["google"]["thought_signature"] for m in signed for c in m["tool_calls"])
     if answers == "main":
         assert backup == []
     else:

@@ -47,5 +47,5 @@ def test_check_emoji_removes_emoji_keeps_text():
     assert check_emoji("hi 😀 there") == "hi  there"
 
 
-def test_check_emoji_removes_newlines():
-    assert check_emoji("a\nb") == "ab"
+def test_check_emoji_turns_newlines_into_spaces():
+    assert check_emoji("a\nb") == "a b"
