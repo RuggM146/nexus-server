@@ -71,6 +71,13 @@ ASR:
     model_name: whisper-large-v3  # più preciso di -turbo sull'italiano, poco più lento
     language: it
     output_dir: tmp/
+    # Groq gratuito: 100 richieste al giorno per ogni modello. Finite quelle passa al successivo
+    backup_models: []
+    chat_backup:
+      url: https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+      model_name: gemini-3.1-flash-lite
+      api_key: ""  # GEMINI_API_KEY
+      prompt: "Trascrivi parola per parola quello che dice la persona, in italiano. Rispondi solo con la trascrizione, senza commenti. Se non si sentono parole, rispondi con una riga vuota."
 
 LLM:
   GeminiLLM:

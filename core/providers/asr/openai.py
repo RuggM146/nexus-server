@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import time
 import os
 from config.logger import setup_logging
@@ -18,6 +19,8 @@ class ASRProvider(ASRProviderBase):
         self.api_key = config.get("api_key")
         self.api_url = config.get("base_url")
         self.model = config.get("model_name")
+        self.backup_models = config.get("backup_models") or []
+        self.chat_backup = config.get("chat_backup") or {}
         self.language = config.get("language")
         self.output_dir = config.get("output_dir")
         self.delete_audio_file = delete_audio_file
@@ -34,19 +37,27 @@ class ASRProvider(ASRProviderBase):
                 return "", None
             file_path = artifacts.file_path
                 
-            data = {"model": self.model, "response_format": "verbose_json"}
+            data = {"response_format": "verbose_json"}
             if self.language:  # es. "it": evita che Whisper scambi frasi brevi per un'altra lingua
                 data["language"] = self.language
             with open(file_path, "rb") as audio_file:
                 audio = audio_file.read()
 
             start_time = time.time()
-            # In a thread: the server's loop goes on sending and receiving audio meanwhile
-            response = await asyncio.to_thread(
-                SESSION.post, self.api_url, files={"file": ("audio.wav", audio)}, data=data,
-                headers={"Authorization": f"Bearer {self.api_key}"}, timeout=10,
-            )
+            for model in [self.model, *self.backup_models]:
+                # In a thread: the server's loop goes on sending and receiving audio meanwhile
+                response = await asyncio.to_thread(
+                    SESSION.post, self.api_url, files={"file": ("audio.wav", audio)}, data={**data, "model": model},
+                    headers={"Authorization": f"Bearer {self.api_key}"}, timeout=10,
+                )
+                if response.status_code == 200:
+                    break
+                logger.bind(tag=TAG).warning(f"{model}: {response.status_code} - {response.text[:300]}")
 
+            if response.status_code != 200 and self.chat_backup.get("api_key"):
+                text = await asyncio.to_thread(self._ask_chat_model, audio)
+                logger.bind(tag=TAG).info(f"Heard by {self.chat_backup['model_name']} in {time.time() - start_time:.2f} s: {text}")
+                return text, file_path
             if response.status_code == 200:
                 result = response.json()
                 text = result.get("text", "")
@@ -60,4 +71,16 @@ class ASRProvider(ASRProviderBase):
         except Exception as e:
             logger.bind(tag=TAG).error(f"语音识别失败: {e}")
             return "", None
-        
+
+    def _ask_chat_model(self, audio: bytes) -> str:
+        """A chat model that also listens, for when the transcription models are out of quota."""
+        response = SESSION.post(
+            self.chat_backup["url"], timeout=15,
+            headers={"Authorization": f"Bearer {self.chat_backup['api_key']}"},
+            json={"model": self.chat_backup["model_name"], "temperature": 0, "messages": [{"role": "user", "content": [
+                {"type": "text", "text": self.chat_backup["prompt"]},
+                {"type": "input_audio", "input_audio": {"data": base64.b64encode(audio).decode(), "format": "wav"}},
+            ]}]},
+        )
+        response.raise_for_status()
+        return (response.json()["choices"][0]["message"].get("content") or "").strip()

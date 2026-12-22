@@ -267,3 +267,31 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
 
     assert asyncio.run(talk()) == frames
     assert heard == [second or first] and len(requests) == asked
+
+
+@pytest.mark.parametrize("working, models", [
+    ("whisper-a", ["whisper-a"]),
+    ("whisper-b", ["whisper-a", "whisper-b"]),
+    ("gemini", ["whisper-a", "whisper-b", "gemini"]),
+])
+def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, working, models):
+    import asyncio
+    from core.providers.asr import openai as provider
+
+    asked = []
+
+    def post(url, data=None, json=None, **_):
+        model = (data or json)["model"]
+        asked.append(model)
+        answer = {"text": "Che ore sono?"} if data else {"choices": [{"message": {"content": "Che ore sono?\n"}}]}
+        return types.SimpleNamespace(status_code=200 if model == working else 429, text="limit",
+                                     json=lambda: answer, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(provider.SESSION, "post", post)
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"RIFF")
+    asr = provider.ASRProvider({"api_key": "k", "base_url": "u", "model_name": "whisper-a", "output_dir": str(tmp_path),
+                                "backup_models": ["whisper-b"],
+                                "chat_backup": {"url": "g", "api_key": "k", "model_name": "gemini", "prompt": "p"}}, True)
+    text, _ = asyncio.run(asr.speech_to_text([], "s", types.SimpleNamespace(file_path=str(wav))))
+    assert text == "Che ore sono?" and asked == models
