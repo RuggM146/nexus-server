@@ -211,14 +211,20 @@ def _github(timeout):
         }, timeout=aiohttp.ClientTimeout(total=timeout))
 
 
+fetch_failed = False  # the running settings may be older than the saved ones: saving would undo those
+
+
 async def fetch_settings():
     """At start-up, before the configuration is read: the settings saved after the last deploy."""
+    global fetch_failed
     if not (github := _github(timeout=10)):
         return
+    fetch_failed = True
     url, branch, session = github
     async with session, session.get(url, params={"ref": branch}) as res:
         if res.status == 404:
-            return  # nothing saved yet
+            fetch_failed = False  # nothing saved yet
+            return
         if res.status != 200:
             raise RuntimeError(f"GitHub answered {res.status}")
         text = base64.b64decode((await res.json())["content"]).decode("utf-8")
@@ -226,6 +232,7 @@ async def fetch_settings():
         raise RuntimeError("the saved settings are not valid")
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         f.write(text)
+    fetch_failed = False
 
 
 async def save_settings(config: dict) -> bool:
@@ -234,6 +241,8 @@ async def save_settings(config: dict) -> bool:
     Without GITHUB_TOKEN the file is only local, so it lasts until the next restart.
     Raises on GitHub errors: the caller tells the user the change is not permanent.
     """
+    if fetch_failed:
+        raise RuntimeError("all'avvio GitHub non ha risposto: riavvia il server e riprova")
     text = yaml.safe_dump(extract_settings(config), allow_unicode=True, sort_keys=False)
     os.makedirs("data", exist_ok=True)
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:

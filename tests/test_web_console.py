@@ -327,7 +327,11 @@ def test_save_settings_commits_to_github(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     puts = []
 
+    broken = []
+
     async def get_file(request):
+        if broken:
+            return web.json_response({}, status=503)
         if not puts:
             return web.json_response({"message": "Not Found"}, status=404)
         return web.json_response({"sha": "abc", "content": puts[-1]["content"]})
@@ -354,6 +358,15 @@ def test_save_settings_commits_to_github(tmp_path, monkeypatch):
             # A restart comes back with the old file: the saved one replaces it
             (tmp_path / "data" / "console.yaml").write_text("prompt: vecchio", encoding="utf-8")
             await console_settings.fetch_settings()
+            # GitHub was down at start-up: the old settings must not be saved over the newer ones
+            broken.append(1)
+            with pytest.raises(RuntimeError):
+                await console_settings.fetch_settings()
+            broken.clear()
+            with pytest.raises(RuntimeError):
+                await console_settings.save_settings(config)
+            await console_settings.fetch_settings()
+            assert await console_settings.save_settings(config) is True
         finally:
             await fake.close()
 

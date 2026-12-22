@@ -52,10 +52,13 @@ async def monitor_stdin():
 
 async def main():
     check_ffmpeg_installed()
-    try:
-        await fetch_settings()
-    except Exception as e:
-        logger.bind(tag=TAG).warning(f"Console settings not updated from GitHub, using the deployed ones: {e}")
+    for _ in range(3):
+        try:
+            await fetch_settings()
+            break
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"Console settings not updated from GitHub, using the deployed ones: {e}")
+            await asyncio.sleep(2)
     config = await load_config()
 
     # auth_key优先级：配置文件server.auth_key > manager-api.secret > 自动生成
