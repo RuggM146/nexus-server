@@ -50,6 +50,7 @@ Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (E
 - I2C SDA 11 / SCL 10: ES8311 DAC 0x18, ES7210 ADC 0x40, TCA9555 0x20, PCF85063 RTC 0x51.
 - I2S: MCLK 12, BCLK 13, WS 14, DIN 15, DOUT 16.
 - LED: 7× WS2812B su GPIO 38.
+- Batteria: il chip non la misura (BAT_ADC arriva a GPIO1 solo spostando la resistenza R53). Dalla 2.9.0 il firmware guarda la propria alimentazione su GPIO1, che cala quando la batteria è quasi vuota: sotto circa 3,2 V avvisa a voce ogni 10 minuti (se è a riposo), sotto circa 3,05 V saluta e si spegne, e ogni 5 minuti controlla se è tornata la corrente. Niente percentuale. Provato simulando il calo, mai con una batteria vera; a 3,3 V la scheda legge 1430-1445 mV.
 - Ampli NS4150B: PA_EN = EXIO8 del TCA9555 (Port 1 bit 0).
 - Tasti attivi bassi sulla Port 1 del TCA9555: K1 = EXIO9 (Vol+), K2 = EXIO10 (PTT), K3 = EXIO11 (Vol−). BOOT = GPIO 0.
 - NVS custom a 0x9000 (`nvs_custom.csv` → `nvs_custom.bin`): Wi-Fi e URL OTA/WebSocket.
