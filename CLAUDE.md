@@ -52,7 +52,7 @@ Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (E
 - LED: 7× WS2812B su GPIO 38.
 - Batteria: il chip non la misura (BAT_ADC arriva a GPIO1 solo spostando la resistenza R53). Dalla 2.9.0 il firmware guarda la propria alimentazione su GPIO1, che cala quando la batteria è quasi vuota: sotto circa 3,2 V avvisa a voce ogni 10 minuti (se è a riposo), sotto circa 3,05 V saluta e si spegne, e ogni 5 minuti controlla se è tornata la corrente. Niente percentuale. Provato simulando il calo, mai con una batteria vera; a 3,3 V la scheda legge 1430-1445 mV.
 - Ampli NS4150B: PA_EN = EXIO8 del TCA9555 (Port 1 bit 0).
-- Tasti attivi bassi sulla Port 1 del TCA9555: K1 = EXIO9 (Vol+), K2 = EXIO10 (PTT), K3 = EXIO11 (Vol−). BOOT = GPIO 0.
+- Tasti attivi bassi sulla Port 1 del TCA9555: K1 = EXIO9 (Vol+), K2 = EXIO10 (PTT), K3 = EXIO11 (Vol−). BOOT = GPIO 0: dalla 2.10.0 accende e spegne il microfono (`Application::ToggleMicrophone`): spento, l'ES7210 viene chiuso, le luci restano rosse, K2 non avvia l'ascolto; lo stato è in NVS (`audio/mic_off`) e resta dopo un riavvio. Premuto all'avvio apre ancora la rete per il Wi-Fi. Luci in ascolto: azzurre.
 - NVS custom a 0x9000 (`nvs_custom.csv` → `nvs_custom.bin`): Wi-Fi e URL OTA/WebSocket.
 - Microfono: guadagno al massimo dell'ES7210 (`AUDIO_INPUT_GAIN` 37,5 dB): a 30 dB una voce lontana si perdeva. Niente schermo né fotocamera: il loro codice è stato tolto dal file della board.
 - Backup firmware di fabbrica v2.4.2: `..\vexa_esp32s3\firmware_backup\factory_v2.4.2_official\`.
