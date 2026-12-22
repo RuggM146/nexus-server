@@ -15,7 +15,7 @@ TAG = __name__
 logger = setup_logging()
 
 _DEFAULT_DESCRIPTION = (
-    "联网搜索工具。当用户明确需要联网搜索问题时使用此工具。"
+    "Search the web, for recent facts or things you do not know."
 )
 
 WEB_SEARCH_FUNCTION_DESC = {
@@ -28,7 +28,7 @@ WEB_SEARCH_FUNCTION_DESC = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "搜索关键词或问题",
+                    "description": "What to search for",
                 }
             },
             "required": ["query"],
@@ -91,17 +91,17 @@ async def _search_tavily(api_key: str, query: str, max_results: int) -> str:
         "include_answer": "advanced",
     }
     logger.bind(tag=TAG).debug(f"Tavily搜索请求 | URL: {url} | payload: {payload}")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=3.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
         response = await client.post(url, json=payload, headers=headers)
     data = response.json()
     logger.bind(tag=TAG).debug(f"Tavily搜索响应 | status: {response.status_code} | data: {data}")
 
     results = data.get("results", [])
     if not results:
-        return "未找到相关搜索结果。"
+        return "The web search found nothing."
 
     answer = data.get("answer", "")
-    lines = [f"【联网搜索结果】\n总结：{answer}"]
+    lines = [f"Web search result: {answer}"]
     # for i, item in enumerate(results, 1):
     #     title = item.get("title", "无标题")
     #     summary = item.get("content", "")
@@ -201,7 +201,7 @@ async def _search_outcrawl(api_key: str, query: str, max_results: int) -> str:
 async def web_search(conn: "ConnectionHandler", query: str = None):
     logger.bind(tag=TAG).info(f"web_search 被调用 | query={query}")
     if not query:
-        return ActionResponse(Action.REQLLM, "请提供搜索关键词。", None)
+        return ActionResponse(Action.REQLLM, "Ask the user what to search for.", None)
 
     web_search_config = conn.config.get("plugins", {}).get("web_search", {})
     provider = web_search_config.get("provider", "").lower()
@@ -212,7 +212,7 @@ async def web_search(conn: "ConnectionHandler", query: str = None):
     if not api_key:
         return ActionResponse(
             Action.REQLLM,
-            "联网搜索功能未配置API Key，请在配置文件中填写。",
+            "Web search is not set up: the API key is missing.",
             None,
         )
 
@@ -234,12 +234,12 @@ async def web_search(conn: "ConnectionHandler", query: str = None):
         logger.bind(tag=TAG).info(f"搜索结果组装完成:\n{result_text}")
     except httpx.TimeoutException:
         logger.bind(tag=TAG).error("联网搜索请求超时")
-        result_text = "联网搜索请求超时，请稍后重试。"
+        result_text = "The web search took too long. Say so and answer from what you know."
     except httpx.HTTPStatusError as e:
         logger.bind(tag=TAG).error(f"联网搜索请求失败: {e}")
-        result_text = "联网搜索请求失败，请稍后重试。"
+        result_text = "The web search failed. Say so and answer from what you know."
     except Exception as e:
         logger.bind(tag=TAG).error(f"联网搜索异常: {e}")
-        result_text = "联网搜索出现异常，请稍后重试。"
+        result_text = "The web search failed. Say so and answer from what you know."
 
     return ActionResponse(Action.REQLLM, result_text, None)

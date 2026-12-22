@@ -12,13 +12,13 @@ handle_exit_intent_function_desc = {
     "type": "function",
     "function": {
         "name": "handle_exit_intent",
-        "description": "当用户想结束对话或需要退出系统时调用",
+        "description": "Call this when the user says goodbye or wants to end the conversation (\"ciao\", \"basta così\", \"a dopo\").",
         "parameters": {
             "type": "object",
             "properties": {
                 "say_goodbye": {
                     "type": "string",
-                    "description": "和用户友好结束对话的告别语",
+                    "description": "A short friendly goodbye, in the user's language",
                 }
             },
             "required": ["say_goodbye"],
@@ -34,7 +34,7 @@ def handle_exit_intent(conn: "ConnectionHandler", say_goodbye: str | None = None
     # 处理退出意图
     try:
         if say_goodbye is None:
-            say_goodbye = "再见，祝您生活愉快！"
+            say_goodbye = "A presto!"
         if not conn.close_after_chat:
             conn.close_after_chat = True
         logger.bind(tag=TAG).info(f"退出意图已处理:{say_goodbye}")
