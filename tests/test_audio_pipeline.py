@@ -688,7 +688,8 @@ def test_a_reminder_is_spoken_and_can_be_put_off(conversation):
     spoken = [m.get("state") for m in conn.received if isinstance(m, dict)]
     assert spoken[:3] == ["start", "sentence_start", "stop"] and _said(conn) == "PV"
     note, said, question = [m["content"] for m in model.asked[0][1:]]
-    assert "self_reminder_add" in note and (said, question) == ("Promemoria: chiamare la mamma.", "Ricordamelo tra dieci minuti")
+    assert "self_reminder_add" in note and said == "Promemoria: chiamare la mamma."
+    assert question.endswith("] Ricordamelo tra dieci minuti")  # the present time is beside it
     assert log.lines and "mamma" not in log.lines
 
 
