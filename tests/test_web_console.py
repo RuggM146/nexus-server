@@ -398,6 +398,21 @@ def test_save_settings_commits_to_github(tmp_path, monkeypatch):
     assert committed == {"prompt": "Sei Platone.", "LLM": {"L": {"model_name": "m"}}}
 
 
+def test_a_restart_uses_the_settings_saved_after_the_deploy(tmp_path, monkeypatch):
+    from config import config_loader
+
+    # They were kept from the first reading, made by the log while app.py was still being imported
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(config_loader, "get_project_dir", lambda: f"{tmp_path}/")
+    for name, text in {"config.yaml": "prompt: di upstream\nserver: {port: 1}", "data/.config.yaml": "prompt: di fabbrica",
+                       "data/console.yaml": "prompt: del deploy"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert config_loader.load_config()["prompt"] == "del deploy"
+    (tmp_path / "data/console.yaml").write_text("prompt: salvato dopo", encoding="utf-8")
+    config = config_loader.load_config()
+    assert (config["prompt"], config["server"]["port"]) == ("salvato dopo", 1)
+
+
 @pytest.mark.parametrize("public", [True, False])
 def test_settings_are_read_also_with_an_expired_token(tmp_path, monkeypatch, public):
     import base64

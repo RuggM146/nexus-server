@@ -8,7 +8,7 @@ try:
 except ImportError:
     async def ainput():
         await asyncio.sleep(3600)
-from config.settings import load_config
+from config.config_loader import load_config
 from config.logger import setup_logging
 from core.utils.util import get_local_ip
 from core.utils.util import check_ffmpeg_installed
@@ -56,7 +56,7 @@ async def main():
         except Exception as e:
             logger.bind(tag=TAG).warning(f"Console settings not updated from GitHub, using the deployed ones: {e}")
             await asyncio.sleep(2)
-    config = await load_config()
+    config = load_config()  # only now: with the settings saved after the last deploy
 
     # auth_key优先级：配置文件server.auth_key > 自动生成
     # auth_key用于jwt认证，比如视觉分析接口的jwt认证、ota接口的token生成与websocket认证

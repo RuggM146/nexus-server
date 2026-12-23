@@ -24,7 +24,7 @@ from core.providers.tools.unified_tool_handler import UnifiedToolHandler
 from plugins_func.loadplugins import auto_import_modules
 from plugins_func.register import Action, ActionResponse
 from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
-from config.logger import setup_logging, build_module_string, create_connection_logger
+from config.logger import setup_logging
 from core.utils.prompt_manager import PromptManager
 from core.utils.util import get_system_error_response
 from core.utils import textUtils
@@ -226,11 +226,6 @@ class ConnectionHandler:
             asyncio.run_coroutine_threadsafe(
                 self.tts.open_audio_channels(self), self.loop
             )
-            self.selected_module_str = build_module_string(
-                self.config.get("selected_module", {})
-            )
-            self.logger = create_connection_logger(self.selected_module_str)
-
             """初始化组件"""
             if self.config.get("prompt") is not None:
                 user_prompt = self.config["prompt"]

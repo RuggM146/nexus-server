@@ -109,18 +109,6 @@ CONFIG: dict = _load_via_file_merge()
 
 
 # ---------------------------------------------------------------------------
-# 关键：把 ``load_config`` 替换成直接返回我们已构建的 CONFIG，避免测试运行期间再次读取
-# ``data/.config.yaml``。
-# ---------------------------------------------------------------------------
-async def _load_config_patched(*_args, **_kwargs):
-    return CONFIG
-
-
-import config.config_loader as _cl  # noqa: E402
-_cl.load_config = _load_config_patched
-
-
-# ---------------------------------------------------------------------------
 # 配置访问 helper（test 引用）
 # ---------------------------------------------------------------------------
 def get_provider_config(module: str, provider_name: str | None = None) -> dict:
