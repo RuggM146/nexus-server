@@ -6,6 +6,7 @@ from config.logger import setup_logging
 from typing import Optional, Tuple, List
 from core.providers.asr.dto.dto import InterfaceType
 from core.providers.asr.base import ASRProviderBase
+from core import quota
 
 import requests
 
@@ -55,6 +56,7 @@ class ASRProvider(ASRProviderBase):
                 except requests.RequestException as e:
                     logger.bind(tag=TAG).warning(f"{model}: {e}")
                     break  # the other models are on the same server
+                quota.note(model, response.status_code, response.headers, response.text if response.status_code == 429 else None)
                 if response.status_code == 200:
                     break
                 logger.bind(tag=TAG).warning(f"{model}: {response.status_code} - {response.text[:300]}")
@@ -88,5 +90,7 @@ class ASRProvider(ASRProviderBase):
                 {"type": "input_audio", "input_audio": {"data": base64.b64encode(audio).decode(), "format": "wav"}},
             ]}]},
         )
+        quota.note(self.chat_backup["model_name"], response.status_code, response.headers,
+                   response.text if response.status_code == 429 else None)
         response.raise_for_status()
         return (response.json()["choices"][0]["message"].get("content") or "").strip()

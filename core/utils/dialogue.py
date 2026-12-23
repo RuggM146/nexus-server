@@ -121,7 +121,8 @@ class Dialogue:
             if memory_str is not None:
                 full_prompt = re.sub(
                     r"<memory>.*?</memory>",
-                    f"<memory>\n{memory_str}\n</memory>",
+                    # A function: in a plain replacement a backslash of the user's would be a command
+                    lambda _: f"<memory>\n{memory_str}\n</memory>",
                     full_prompt,
                     flags=re.DOTALL,
                 )

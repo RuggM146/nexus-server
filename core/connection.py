@@ -95,6 +95,7 @@ class ConnectionHandler:
 
         # 客户端状态相关
         self.client_abort = False
+        self.aborts = 0  # how many times the user interrupted
         self.client_is_speaking = False
         self.client_listen_mode = "auto"
         self.client_aec = False  # 是否启用了服务端AEC
@@ -119,6 +120,7 @@ class ConnectionHandler:
         self._vad = _vad
         self.llm = _llm
         self.memory = _memory
+        self.board = None  # its document, set by the server for the enrolled board only (core/board_link.py)
         self.intent = _intent
 
         # 为每个连接单独管理声纹识别
@@ -982,31 +984,37 @@ class ConnectionHandler:
         """Seconds from the recognized question to each step of its answer, for the log."""
         self.marks.setdefault(step, round(time.monotonic() - self.question_time, 2))
 
-    def chat(self, query, depth=0):
-        # 保存当前任务的sentence_id到局部变量，避免被新任务覆盖
-        current_sentence_id = None
-        if depth == 0:
-            self.question_time, self.marks = time.monotonic(), {}
+    def _over(self, sentence_id):
+        """The user interrupted this answer, or a newer one has begun."""
+        return self.client_abort or self.sentence_id != sentence_id
 
-        if query is not None:
-            self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
+    def _queue_action(self, sentence_id, sentence_type):
+        self.tts.tts_text_queue.put(
+            TTSMessageDTO(sentence_id=sentence_id, sentence_type=sentence_type, content_type=ContentType.ACTION))
 
-        # 为最顶层时新建会话ID和发送FIRST请求
-        if depth == 0:
-            current_sentence_id = str(uuid.uuid4().hex)
-            self.sentence_id = current_sentence_id  # 更新共享属性
-            self.dialogue.put(Message(role="user", content=query))
-            self.tts.tts_text_queue.put(
-                TTSMessageDTO(
-                    sentence_id=current_sentence_id,
-                    sentence_type=SentenceType.FIRST,
-                    content_type=ContentType.ACTION,
-                )
-            )
-        else:
-            # 递归调用时，使用当前的sentence_id
-            current_sentence_id = self.sentence_id
+    def chat(self, query, sentence_id=None):
+        """Answers the user. The LAST is queued whatever happens: without it the board would wait
+        for the end of the answer for ever."""
+        if sentence_id is None:  # else startToChat made it: an interruption since then has already changed it
+            sentence_id = self.sentence_id = uuid.uuid4().hex
+        self.question_time, self.marks = time.monotonic(), {}
+        self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
+        self.dialogue.put(Message(role="user", content=query))
+        self._queue_action(sentence_id, SentenceType.FIRST)
+        try:
+            self._answer(query, 0, sentence_id)
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e!r}")
+            self.tts.tts_one_sentence(
+                self, ContentType.TEXT, content_detail=get_system_error_response(self.config), sentence_id=sentence_id)
+        finally:
+            self._queue_action(sentence_id, SentenceType.LAST)
+        # 使用lambda延迟计算，只有在DEBUG级别时才执行get_llm_dialogue()
+        self.logger.bind(tag=TAG).debug(
+            lambda: json.dumps(self.dialogue.get_llm_dialogue(), indent=4, ensure_ascii=False))
 
+    def _answer(self, query, depth, sentence_id):
+        """One request to the model and the tools it calls; again (query None) with their results."""
         # 设置最大递归深度，避免无限循环，可根据实际需求调整
         MAX_DEPTH = 5
         force_final_answer = False  # 标记是否强制最终回答
@@ -1029,50 +1037,37 @@ class ConnectionHandler:
         # 达到最大深度时，禁用工具调用，强制 LLM 直接回答
         if (
                 self.intent_type == "function_call"
-                and hasattr(self, "func_handler")
+                and self.func_handler is not None  # not ready yet in the first instants
                 and not force_final_answer
         ):
             functions = self.func_handler.get_functions()
 
         response_message = []
+        before = self.dialogue.dialogue[-1]
 
-        try:
-            # 使用带记忆的对话
-            memory_str = None
-            # 仅当query非空（代表用户询问）时查询记忆
-            if self.memory is not None and query:
-                future = asyncio.run_coroutine_threadsafe(
-                    self.memory.query_memory(query), self.loop
-                )
-                memory_str = future.result()
+        # The board's memories; 仅当query非空（代表用户询问）时查询记忆
+        memory_str = self.board.memory_prompt() if self.board else None
+        if memory_str is None and self.memory is not None and query:
+            memory_str = asyncio.run_coroutine_threadsafe(
+                self.memory.query_memory(query), self.loop
+            ).result()
 
-            # 仅在该说话人首次出现时把身份注入 system，之后靠对话历史首轮保留，
-            # 避免每轮在 system 重复出现名字诱导模型反复称呼
-            speaker_for_system = None
-            cs = (self.current_speaker or "").strip()
-            if cs and cs != "未知说话人" and cs not in self.system_introduced_speakers:
-                self.system_introduced_speakers.add(cs)
-                speaker_for_system = cs
+        # 仅在该说话人首次出现时把身份注入 system，之后靠对话历史首轮保留，
+        # 避免每轮在 system 重复出现名字诱导模型反复称呼
+        speaker_for_system = None
+        cs = (self.current_speaker or "").strip()
+        if cs and cs != "未知说话人" and cs not in self.system_introduced_speakers:
+            self.system_introduced_speakers.add(cs)
+            speaker_for_system = cs
 
-            if self.intent_type == "function_call" and functions is not None:
-                # 使用支持functions的streaming接口
-                llm_responses = self.llm.response_with_functions(
-                    self.session_id,
-                    self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                    ),
-                    functions=functions,
-                )
-            else:
-                llm_responses = self.llm.response(
-                    self.session_id,
-                    self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                    ),
-                )
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
-            return None
+        messages = self.dialogue.get_llm_dialogue_with_memory(
+            memory_str, self.config.get("voiceprint", {}), speaker_for_system
+        )
+        if functions is not None:
+            # 使用支持functions的streaming接口
+            llm_responses = self.llm.response_with_functions(self.session_id, messages, functions=functions)
+        else:
+            llm_responses = self.llm.response(self.session_id, messages)
 
         # 处理流式响应
         tool_call_flag = False
@@ -1080,69 +1075,56 @@ class ConnectionHandler:
         tool_calls_list = []  # 格式: [{"id": "", "name": "", "arguments": ""}]
         content_arguments = ""
         emotion_flag = True
-        try:
-            for response in llm_responses:
-                self.mark(f"model{depth or ''}")
-                if self.client_abort:
-                    break
-                if self.intent_type == "function_call" and functions is not None:
-                    content, tools_call = response
-                    if "content" in response:
-                        content = response["content"]
-                        tools_call = None
-                    if content is not None and len(content) > 0:
-                        content_arguments += content
-
-                    if not tool_call_flag and content_arguments.startswith("<tool_call>"):
-                        # print("content_arguments", content_arguments)
-                        tool_call_flag = True
-
-                    if tools_call is not None and len(tools_call) > 0:
-                        tool_call_flag = True
-                        self._merge_tool_calls(tool_calls_list, tools_call)
-
-                else:
-                    content = response
-
-                # 在llm回复中获取情绪表情，一轮对话只在开头获取一次
-                if emotion_flag and content is not None and content.strip():
-                    if (self.features or {}).get("emoji", True):
-                        asyncio.run_coroutine_threadsafe(
-                            textUtils.get_emotion(self, content),
-                            self.loop,
-                        )
-                    emotion_flag = False
-
+        for response in llm_responses:
+            self.mark(f"model{depth or ''}")
+            if self._over(sentence_id):
+                break
+            if functions is not None:
+                content, tools_call = response
+                if "content" in response:
+                    content = response["content"]
+                    tools_call = None
                 if content is not None and len(content) > 0:
-                    if not tool_call_flag:
-                        response_message.append(content)
-                        self.tts.tts_text_queue.put(
-                            TTSMessageDTO(
-                                sentence_id=current_sentence_id,
-                                sentence_type=SentenceType.MIDDLE,
-                                content_type=ContentType.TEXT,
-                                content_detail=content,
-                            )
-                        )
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"LLM stream processing error: {e}")
-            self.tts.tts_text_queue.put(
-                TTSMessageDTO(
-                    sentence_id=current_sentence_id,
-                    sentence_type=SentenceType.MIDDLE,
-                    content_type=ContentType.TEXT,
-                    content_detail=get_system_error_response(self.config),
-                )
-            )
-            if depth == 0:
-                self.tts.tts_text_queue.put(
-                    TTSMessageDTO(
-                        sentence_id=current_sentence_id,
-                        sentence_type=SentenceType.LAST,
-                        content_type=ContentType.ACTION,
+                    content_arguments += content
+
+                if not tool_call_flag and content_arguments.startswith("<tool_call>"):
+                    # print("content_arguments", content_arguments)
+                    tool_call_flag = True
+
+                if tools_call is not None and len(tools_call) > 0:
+                    tool_call_flag = True
+                    self._merge_tool_calls(tool_calls_list, tools_call)
+
+            else:
+                content = response
+
+            # 在llm回复中获取情绪表情，一轮对话只在开头获取一次
+            if emotion_flag and content is not None and content.strip():
+                if (self.features or {}).get("emoji", True):
+                    asyncio.run_coroutine_threadsafe(
+                        textUtils.get_emotion(self, content),
+                        self.loop,
                     )
-                )
+                emotion_flag = False
+
+            if content is not None and len(content) > 0:
+                if not tool_call_flag:
+                    response_message.append(content)
+                    self.tts.tts_text_queue.put(
+                        TTSMessageDTO(
+                            sentence_id=sentence_id,
+                            sentence_type=SentenceType.MIDDLE,
+                            content_type=ContentType.TEXT,
+                            content_detail=content,
+                        )
+                    )
+
+        if self._over(sentence_id):
+            # What was said until now stays in the chat, unless the next question is already there
+            if response_message and self.dialogue.dialogue[-1] is before:
+                self.dialogue.put(Message(role="assistant", content="".join(response_message)))
             return
+
         # 处理function call
         if tool_call_flag:
             bHasError = False
@@ -1182,19 +1164,28 @@ class ConnectionHandler:
                 streamed_text = ""
                 if len(response_message) > 0:
                     streamed_text = "".join(response_message)
-                    self.tts.store_tts_text(current_sentence_id, streamed_text)
+                    self.tts.store_tts_text(sentence_id, streamed_text)
                     self.dialogue.put(Message(role="assistant", content=streamed_text))
                 response_message.clear()
 
                 # 收集所有工具调用的 Future
                 futures_with_data = []
+                tool_results = []
                 for tool_call_data in tool_calls_list:
                     self.logger.bind(tag=TAG).debug(
                         f"function_name={tool_call_data['name']}, function_id={tool_call_data['id']}, function_arguments={tool_call_data['arguments']}"
                     )
 
                     # 使用公共方法上报工具调用
-                    tool_input = json.loads(tool_call_data.get("arguments") or "{}")
+                    try:
+                        tool_input = json.loads(tool_call_data.get("arguments") or "{}")
+                    except ValueError:  # cut short: the model hears of it, and its history stays readable
+                        tool_call_data["arguments"] = "{}"
+                        tool_results.append((
+                            ActionResponse(action=Action.ERROR, result="The arguments were incomplete: nothing was done."),
+                            tool_call_data
+                        ))
+                        continue
                     enqueue_tool_report(self, tool_call_data['name'], tool_input)
 
                     future = asyncio.run_coroutine_threadsafe(
@@ -1208,8 +1199,6 @@ class ConnectionHandler:
                 # 工具调用超时时间，可配置，默认30秒
                 tool_call_timeout = int(self.config.get("tool_call_timeout", 30))
                 # 等待协程结束（实际等待时长为最慢的那个）
-                tool_results = []
-
                 for future, tool_call_data, tool_input in futures_with_data:
                     try:
                         result = future.result(timeout=tool_call_timeout)
@@ -1231,32 +1220,17 @@ class ConnectionHandler:
 
                 # 统一处理工具调用结果
                 if tool_results:
-                    self._handle_function_result(tool_results, depth=depth, streamed_text=streamed_text)
+                    self._handle_function_result(tool_results, depth, sentence_id, streamed_text)
 
         # 存储对话内容
         if len(response_message) > 0:
             text_buff = "".join(response_message)
-            self.tts.store_tts_text(current_sentence_id, text_buff)
+            self.tts.store_tts_text(sentence_id, text_buff)
             self.dialogue.put(Message(role="assistant", content=text_buff))
 
-        if depth == 0:
-            self.tts.tts_text_queue.put(
-                TTSMessageDTO(
-                    sentence_id=current_sentence_id,
-                    sentence_type=SentenceType.LAST,
-                    content_type=ContentType.ACTION,
-                )
-            )
-            # 使用lambda延迟计算，只有在DEBUG级别时才执行get_llm_dialogue()
-            self.logger.bind(tag=TAG).debug(
-                lambda: json.dumps(
-                    self.dialogue.get_llm_dialogue(), indent=4, ensure_ascii=False
-                )
-            )
-
-        return True
-
-    def _handle_function_result(self, tool_results, depth, streamed_text=""):
+    def _handle_function_result(self, tool_results, depth, sentence_id, streamed_text=""):
+        if self._over(sentence_id):
+            return  # nobody waits for them, and in the chat they could land after the next question
         need_llm_tools = []
         record_tools = []
 
@@ -1272,8 +1246,9 @@ class ConnectionHandler:
                         f"Skipping duplicate TTS for tool {tool_call_data['name']}, already streamed"
                     )
                 else:
-                    self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
-                    self.tts.store_tts_text(self.sentence_id, text)
+                    self.tts.tts_one_sentence(
+                        self, ContentType.TEXT, content_detail=text, sentence_id=sentence_id)
+                    self.tts.store_tts_text(sentence_id, text)
                 self.dialogue.put(Message(role="assistant", content=text))
             elif result.action == Action.REQLLM:
                 need_llm_tools.append((result, tool_call_data))
@@ -1366,7 +1341,7 @@ class ConnectionHandler:
                         )
                     )
 
-            self.chat(None, depth=depth + 1)
+            self._answer(None, depth + 1, sentence_id)
 
     def _report_worker(self):
         """聊天记录上报工作线程"""

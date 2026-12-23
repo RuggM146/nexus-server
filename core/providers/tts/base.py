@@ -1,6 +1,7 @@
 import os
 import re
 import math
+import time
 import uuid
 import queue
 import asyncio
@@ -18,6 +19,7 @@ from config.logger import setup_logging
 from core.utils import opus_encoder_utils
 from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.utils.output_counter import add_device_output
+from core.handle.nexusEvents import send_event
 from core.handle.reportHandle import enqueue_tts_report
 from core.handle.sendAudioHandle import sendAudioMessage
 from core.utils.util import audio_bytes_to_data_stream, audio_to_data_stream, stream_url_to_opus
@@ -30,6 +32,8 @@ from core.providers.tts.dto.dto import (
 
 TAG = __name__
 logger = setup_logging()
+
+SYNTH_MAX_S = 15  # one sentence with a voice service in trouble; then the answer goes on without it
 
 
 class TTSProviderBase(ABC):
@@ -265,6 +269,9 @@ class TTSProviderBase(ABC):
                 logger.bind(tag=TAG).error(f"Failed to generate TTS file: {e}")
                 return None
 
+    def set_voice(self, voice, pitch, rate):
+        """Another voice from the next sentence on, for a change of character (Edge TTS only)."""
+
     def prepare(self):
         """Called as soon as a question arrives: time to open the connection for its answer."""
 
@@ -406,8 +413,12 @@ class TTSProviderBase(ABC):
                     tts_file = message.content_file
                     if tts_file and tts_file.startswith(("http://", "https://")):
                         # Internet radio (plugins_func/functions/play_radio.py)
-                        stream_url_to_opus(self.conn, tts_file, message.sentence_id,
-                                           self.opus_encoder, self.handle_opus, self.conn.sample_rate)
+                        self._tell_music(True)
+                        try:
+                            stream_url_to_opus(self.conn, tts_file, message.sentence_id,
+                                               self.opus_encoder, self.handle_opus, self.conn.sample_rate)
+                        finally:
+                            self._tell_music(False)
                     elif tts_file and os.path.exists(tts_file):
                         self._process_audio_file_stream(
                             tts_file, callback=self.handle_opus
@@ -426,6 +437,10 @@ class TTSProviderBase(ABC):
                     f"处理TTS文本失败: {str(e)}, 类型: {type(e).__name__}, 堆栈: {traceback.format_exc()}"
                 )
                 continue
+
+    def _tell_music(self, on):
+        """For the lights that follow the music."""
+        asyncio.run_coroutine_threadsafe(send_event(self.conn, "music", on=on), self.conn.loop)
 
     def _audio_play_priority_thread(self):
         # 需要上报的文本和音频列表
@@ -570,19 +585,25 @@ class TTSProviderBase(ABC):
         if not self.delete_audio_file:
             return self.to_tts_stream(text, opus_handler=self.handle_opus)
         pieces = queue.SimpleQueue()  # of its audio, as they arrive
-        self._synth_queue.append((text, self._synth_pool.submit(self._synthesize, text, pieces.put), pieces))
+        self._synth_queue.append((text, self._synth_pool.submit(
+            self._synthesize, text, pieces.put, getattr(self, "current_sentence_id", None)), pieces))
 
     def _make_audio(self, text, put):
         """Gives put the audio of the text; a voice that streams gives it piece by piece."""
         if audio := asyncio.run(self.text_to_speak(text, None)):
             put(audio)
 
-    def _synthesize(self, original_text, put):
+    def _synthesize(self, original_text, put, sentence_id=None):
         text = MarkdownCleaner.clean_markdown(original_text)
         if self._correct_words_pattern:
             text = self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], text)
         done = 0  # pieces already given: a second attempt starts after them
+        started = time.monotonic()
         for attempt in range(5):
+            if sentence_id and (self.conn.client_abort or sentence_id != self.conn.sentence_id):
+                return  # interrupted: the next answer needs this thread
+            if time.monotonic() - started > SYNTH_MAX_S:
+                break
             made = 0
 
             def put_new(piece):

@@ -1,6 +1,7 @@
 """Radio streaming stops at once, and reply sentences are synthesized ahead, in order."""
 
 import asyncio
+import json
 import socket
 import sys
 import threading
@@ -258,8 +259,13 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
             requests.append(len(audio[0]))
             return answers[len(requests) - 1], None
 
+    async def send(message):
+        events.append(json.loads(message)["event"])
+
+    events = []
     conn = types.SimpleNamespace(client_listen_mode="auto", asr_audio=[], client_have_voice=True, client_voice_stop=False,
-                                 vad_silence_ms=0, early_text=None, config={"system_error_response": "Riprova."}, session_id="s", voiceprint_provider=None, asr=ASR())
+                                 vad_silence_ms=0, early_text=None, config={"system_error_response": "Riprova."}, session_id="s", voiceprint_provider=None, asr=ASR(),
+                                 aborts=0, websocket=types.SimpleNamespace(send=send), logger=_Logger())
     conn.reset_audio_states = lambda: conn.asr_audio.clear()
 
     async def talk():
@@ -277,6 +283,7 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
     assert asyncio.run(talk()) == frames
     assert heard == [t for t in [second or first] if t] and len(requests) == asked
     assert spoken == (["Riprova."] if first is None and second is None else [])
+    assert events == ["thinking"] + ["nothing"] * (first == "")
 
 
 @pytest.mark.parametrize("working, offline, models", [
@@ -299,7 +306,7 @@ def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, workin
         if offline and data or working is None and json:
             raise requests.ReadTimeout("no answer")
         answer = {"text": "Che ore sono?"} if data else {"choices": [{"message": {"content": "Che ore sono?\n"}}]}
-        return types.SimpleNamespace(status_code=200 if model == working else 429, text="limit",
+        return types.SimpleNamespace(status_code=200 if model == working else 429, text="limit", headers={},
                                      json=lambda: answer, raise_for_status=lambda: None)
 
     monkeypatch.setattr(provider.SESSION, "post", post)
@@ -310,3 +317,211 @@ def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, workin
                                 "chat_backup": {"url": "g", "api_key": "k", "model_name": "gemini", "prompt": "p"}}, True)
     text, _ = asyncio.run(asr.speech_to_text([], "s", types.SimpleNamespace(file_path=str(wav))))
     assert text == ("Che ore sono?" if working else None) and asked == models
+
+
+# ---- A whole conversation, from the recognized question to the audio, with a scripted model and voice
+
+class _Model:
+    """Each answer is a list of steps: text, a dict with a tool call, an event to wait for, an error."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def response_with_functions(self, session_id, dialogue, functions=None):
+        self.asked.append(dialogue)
+        for step in self.answers.pop(0):
+            if isinstance(step, threading.Event):
+                step.wait(5)
+            elif isinstance(step, Exception):
+                raise step
+            elif isinstance(step, dict):
+                yield None, [types.SimpleNamespace(index=0, id="call-1", function=types.SimpleNamespace(**step))]
+            else:
+                yield step, None
+
+
+@pytest.fixture
+def conversation(monkeypatch):
+    """run(model, scenario, ...) starts a connection without a network and gives what the board received."""
+    monkeypatch.setattr(asyncio, "sleep", asyncio.tasks.sleep)  # conftest's does not wait
+    for name in ("portalocker", "cnlunar"):  # not installed for the tests
+        monkeypatch.setitem(sys.modules, name, types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "core.providers.tools.unified_tool_handler", types.SimpleNamespace(UnifiedToolHandler=None))
+    monkeypatch.setitem(sys.modules, "plugins_func.loadplugins", types.SimpleNamespace(auto_import_modules=lambda package: None))
+    for name in [n for n in sys.modules if n.startswith(("core.handle", "core.connection", "core.providers.tts.base"))]:
+        monkeypatch.delitem(sys.modules, name)
+    import importlib
+
+    connection = importlib.import_module("core.connection")
+    base = importlib.import_module("core.providers.tts.base")
+
+    class Voice(base.TTSProviderBase):
+        async def text_to_speak(self, text, output_file):
+            return b"\0\0\0\2" + b"\x18" + text[:1].encode("latin-1")  # one packet of 60 ms with the first letter
+
+        def _get_segment_text(self):
+            return None  # the text is spoken when it is complete
+
+    def run(model, scenario, tool=None, memories=None):
+        async def main():
+            conn = connection.ConnectionHandler.__new__(connection.ConnectionHandler)
+            received = []
+
+            async def send(message):
+                received.append(json.loads(message) if isinstance(message, str) else message[1:].decode("latin-1"))
+
+            async def call(conn, data):
+                return await tool(conn, data)
+
+            vars(conn).update(
+                loop=asyncio.get_running_loop(), executor=connection.ThreadPoolExecutor(5), stop_event=threading.Event(),
+                logger=_Logger(), config={"system_error_response": "Riprova.", "enable_wakeup_words_response_cache": False}, session_id="s", sample_rate=24000,
+                websocket=types.SimpleNamespace(send=send), dialogue=connection.Dialogue(), llm=model, memory=None,
+                board=memories and types.SimpleNamespace(memory_prompt=lambda: memories), client_abort=False, aborts=0,
+                client_is_speaking=False, client_listen_mode="auto", client_aec=False, need_bind=False, max_output_size=0,
+                sentence_id=None, intent_type="function_call", current_speaker=None, introduced_speakers=set(),
+                system_introduced_speakers=set(), features={"emoji": False}, conn_from_mqtt_gateway=False, calling=False,
+                close_after_chat=False, report_queue=connection.queue.Queue(), report_tts_enable=False, report_asr_enable=False,
+                chat_history_conf=0, read_config_from_api=False, cmd_exit=[], last_activity_time=0, headers={}, marks={},
+                func_handler=types.SimpleNamespace(get_functions=lambda: [], handle_llm_function_call=call),
+            )
+            conn.dialogue.put(connection.Message(role="system", content="Sei Nexus.\n<memory>\n</memory>"))
+            conn.tts = Voice({"output_dir": "tmp"}, True)
+            conn.tts.audio_file_type, conn.tts.opus_encoder = "p3", object()
+            await conn.tts.open_audio_channels(conn)
+
+            async def until(done):
+                for _ in range(500):
+                    if done():
+                        return
+                    await asyncio.sleep(0.01)
+                raise AssertionError(f"never happened, received: {received}")
+
+            conn.until, conn.received = until, received
+            try:
+                await scenario(conn)
+            finally:
+                conn.stop_event.set()
+                conn.executor.shutdown(wait=False)
+            return conn
+
+        return asyncio.run(main())
+
+    return run
+
+
+def _ask(conn, text):
+    from core.handle.receiveAudioHandle import startToChat
+
+    return startToChat(conn, text)
+
+
+def _stops(conn):
+    return [m for m in conn.received if isinstance(m, dict) and m.get("state") == "stop"]
+
+
+def _said(conn):
+    return "".join(m for m in conn.received if isinstance(m, str))
+
+
+def test_a_question_after_an_interruption_gets_its_answer(conversation):
+    slow = threading.Event()
+
+    async def scenario(conn):
+        from core.handle.abortHandle import handleAbortMessage
+
+        await _ask(conn, "Prima?")
+        await conn.until(lambda: len(model.asked) == 1)
+        await handleAbortMessage(conn)
+        await _ask(conn, "Seconda?")
+        await conn.until(lambda: len(_stops(conn)) == 2)  # the interruption's and the answer's
+        slow.set()  # the model goes on with the first answer: too late
+        await asyncio.sleep(0.3)
+
+    model = _Model(["Uno.", slow, "Vecchio."], ["Buono."])
+    conn = conversation(model, scenario)
+    assert _said(conn) == "B" and len(_stops(conn)) == 2
+    assert [m.content for m in conn.dialogue.dialogue[1:]] == ["Prima?", "Seconda?", "Buono."]
+
+
+def test_an_interruption_before_the_model_is_asked(conversation):
+    async def scenario(conn):
+        conn.sentence_id = "newer"
+        conn.chat("Vecchia?", "older")  # the abort came while the question waited for its thread
+        assert conn.sentence_id == "newer"
+        await _ask(conn, "Nuova?")
+        await conn.until(lambda: _stops(conn))
+
+    assert _said(conversation(_Model(["Vecchio."], ["Nuovo."]), scenario)) == "N"
+
+
+@pytest.mark.parametrize("answer", [[RuntimeError("no network")], ["Allora", RuntimeError("cut")]])
+def test_a_model_that_fails_still_ends_the_answer(conversation, answer):
+    async def scenario(conn):
+        await _ask(conn, "Che ore sono?")
+        await conn.until(lambda: _stops(conn))
+
+    assert _said(conversation(_Model(answer), scenario))  # something was said, then "stop"
+
+
+def test_a_late_tool_does_not_speak_in_the_next_answer(conversation):
+    from plugins_func.register import Action, ActionResponse
+
+    started = []
+
+    async def tool(conn, data):
+        started.append(data["name"])
+        await asyncio.sleep(0.3)
+        return ActionResponse(Action.RESPONSE, "ok", "Vecchio strumento.")
+
+    async def scenario(conn):
+        from core.handle.abortHandle import handleAbortMessage
+
+        await _ask(conn, "Metti la radio")
+        await conn.until(lambda: started)
+        await handleAbortMessage(conn)
+        await _ask(conn, "Che ore sono?")
+        await conn.until(lambda: len(_stops(conn)) == 2)
+        await asyncio.sleep(0.4)
+
+    conn = conversation(_Model([{"name": "play_radio", "arguments": "{}"}], ["Le tre."]), scenario, tool)
+    assert _said(conn) == "L"
+    assert [m.content for m in conn.dialogue.dialogue[1:]] == ["Metti la radio", "Che ore sono?", "Le tre."]
+
+
+def test_cut_arguments_go_back_to_the_model_with_the_memories(conversation):
+    async def scenario(conn):
+        await _ask(conn, "Ricorda che mi chiamo Anna")
+        await conn.until(lambda: _stops(conn))
+
+    model = _Model([{"name": "self_memory_add", "arguments": '{"text": "Si ch'}], ["Riprovo."])
+    conn = conversation(model, scenario, memories="[4] Ama i \\1 backslash")
+    assert _said(conn) == "R" and len(model.asked) == 2
+    assert all("[4] Ama i \\1 backslash" in dialogue[0]["content"] for dialogue in model.asked)
+    call, result = model.asked[1][-2:]
+    assert call["tool_calls"][0]["function"]["arguments"] == "{}" and "incomplete" in result["content"]
+
+
+def test_a_voice_in_trouble_frees_its_thread(stubs):
+    from core.providers.tts.base import TTSProviderBase
+
+    class Voice(TTSProviderBase):
+        async def text_to_speak(self, text, output_file):
+            tries.append(text)
+            self.conn.sentence_id = "s2"  # interrupted during the first try
+            raise ConnectionError
+
+    tries, tts = [], Voice({"output_dir": "tmp"}, True)
+    tts.conn = _conn()
+    tts._synthesize("Ciao", None, "s1")
+    assert tries == ["Ciao"]
+
+
+def test_the_voice_changes_during_a_conversation(stubs):
+    from core.providers.tts.edge import TTSProvider
+
+    tts = TTSProvider({"output_dir": "tmp", "voice": "it-IT-IsabellaNeural", "rate": 10}, True)
+    assert (tts._settings.voice, tts._settings.rate, tts._settings.pitch) == (
+        "Microsoft Server Speech Text to Speech Voice (it-IT, IsabellaNeural)", "+10%", "+0Hz")
+    tts.set_voice(voice="it-IT-DiegoNeural", pitch=-8, rate=-8)
+    assert "Diego" in tts._settings.voice and (tts._settings.rate, tts._settings.pitch) == ("-8%", "-8Hz")

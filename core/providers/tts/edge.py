@@ -89,17 +89,18 @@ class TTSProvider(TTSProviderBase):
 
     def __init__(self, config, delete_audio_file):
         super().__init__(config, delete_audio_file)
-        self.voice = config.get("private_voice") or config.get("voice")
         self.audio_file_type = "p3"  # Opus packets, each after its length (core/utils/p3.py)
         self.volume = int(config.get("volume") or 50)
         self.speech_rate = int(config.get("rate") or 0)
         self.pitch_rate = int(config.get("pitch") or 0)
         self._apply_percentage_params(config)
-        self._settings = TTSConfig(
-            self.voice, f"{self.speech_rate:+}%", f"{self.volume:+}%", f"{self.pitch_rate:+}Hz", "SentenceBoundary"
-        )
+        self.set_voice(config.get("private_voice") or config.get("voice"), self.pitch_rate, self.speech_rate)
         self._session = None
         self._idle = []  # open connections: Edge closes them after about 30 s without requests
+
+    def set_voice(self, voice, pitch, rate):
+        self.voice, self.pitch_rate, self.speech_rate = voice, pitch, rate
+        self._settings = TTSConfig(voice, f"{rate:+}%", f"{self.volume:+}%", f"{pitch:+}Hz", "SentenceBoundary")
 
     def generate_filename(self, extension=".p3"):
         return os.path.join(self.output_file, f"tts-{datetime.now().date()}@{uuid.uuid4().hex}{extension}")

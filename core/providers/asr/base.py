@@ -16,6 +16,7 @@ from config.logger import setup_logging
 from core.providers.asr.dto.dto import InterfaceType
 from core.handle.receiveAudioHandle import startToChat
 from core.handle.intentHandler import speak_txt
+from core.handle.nexusEvents import send_event
 from core.handle.reportHandle import enqueue_asr_report
 from core.handle.sendAudioHandle import send_stt_message
 from core.utils.util import get_system_error_response, remove_punctuation_and_length
@@ -105,6 +106,8 @@ class ASRProviderBase(ABC):
     # 处理语音停止
     async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes]):
         """并行处理ASR和声纹识别"""
+        await send_event(conn, "thinking")
+        aborts = conn.aborts
         try:
             total_start_time = time.monotonic()
 
@@ -185,6 +188,8 @@ class ASRProviderBase(ABC):
             text_len, _ = remove_punctuation_and_length(content_for_length_check)
             self.stop_ws_connection()
 
+            if conn.aborts != aborts:
+                return  # interrupted while it was being understood: nobody waits for this answer any more
             if text_len > 0:
                 audio_snapshot = asr_audio_task.copy()
                 enqueue_asr_report(conn, enhanced_text, audio_snapshot)
@@ -195,7 +200,10 @@ class ASRProviderBase(ABC):
                 conn.client_abort = False
                 await send_stt_message(conn, "")
                 speak_txt(conn, get_system_error_response(conn.config))
+            else:  # only a noise
+                await send_event(conn, "nothing")
         except Exception as e:
+            await send_event(conn, "nothing")
             logger.bind(tag=TAG).error(f"处理语音停止失败: {e}")
             import traceback
 

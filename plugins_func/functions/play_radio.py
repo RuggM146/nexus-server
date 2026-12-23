@@ -77,20 +77,22 @@ async def find_station(name):
                     raise
 
 
-def play_stream(conn, text, url):
-    """Says the text, then plays the URL until it ends or the user interrupts."""
-    conn.tts.store_tts_text(conn.sentence_id, text)
+def play_stream(conn, text, url, sentence_id):
+    """Says the text, then plays the URL until it ends or the user interrupts. sentence_id: the one of
+    the request, read before the search, or a radio found late would play in the next answer."""
+    conn.tts.store_tts_text(sentence_id, text)
     conn.tts.tts_text_queue.put(TTSMessageDTO(
-        sentence_id=conn.sentence_id, sentence_type=SentenceType.MIDDLE,
+        sentence_id=sentence_id, sentence_type=SentenceType.MIDDLE,
         content_type=ContentType.TEXT, content_detail=text))
     # A URL as the "file": the TTS thread streams it (stream_url_to_opus in core/utils/util.py)
     conn.tts.tts_text_queue.put(TTSMessageDTO(
-        sentence_id=conn.sentence_id, sentence_type=SentenceType.MIDDLE,
+        sentence_id=sentence_id, sentence_type=SentenceType.MIDDLE,
         content_type=ContentType.FILE, content_file=url))
 
 
 @register_function("play_radio", PLAY_RADIO_DESC, ToolType.SYSTEM_CTL)
 async def play_radio(conn: "ConnectionHandler", station: str = None):
+    sentence_id = conn.sentence_id
     station = station or conn.config.get("plugins", {}).get("play_radio", {}).get("default_station", "RTL 102.5")
     # "suoni del mare", but not "Radio Mare"
     said, station = next((sound for word, sound in SOUNDS.items()
@@ -105,5 +107,5 @@ async def play_radio(conn: "ConnectionHandler", station: str = None):
         return ActionResponse(Action.RESPONSE, "Radio non trovata", f"Non trovo la radio {station}.")
     name, url = found
     text = f"Ecco {said or name}."
-    play_stream(conn, text, url)
+    play_stream(conn, text, url, sentence_id)
     return ActionResponse(Action.RECORD, f"In onda {name}; si ferma con il tasto centrale", text)

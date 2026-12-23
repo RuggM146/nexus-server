@@ -9,7 +9,7 @@ def record_chat_message(role: str, content: str):
     if not content or not isinstance(content, str):
         return
     clean_content = content.strip()
-    if not clean_content:
+    if not clean_content or clean_content.startswith("[System]"):  # a note for the model
         return
     _history.append({
         "role": role,
@@ -68,7 +68,8 @@ _archive = deque(maxlen=CHAT_ARCHIVE_MAX)
 
 def _transcript(dialogue):
     return [{"role": m.role, "content": m.content} for m in _chat_messages(dialogue)
-            if m.role in ("user", "assistant") and isinstance(m.content, str) and m.content]
+            if m.role in ("user", "assistant") and isinstance(m.content, str) and m.content
+            and not m.content.startswith("[System]")]
 
 
 def _archive_chat(device_id, persona, dialogue, ended):

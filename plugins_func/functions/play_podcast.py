@@ -83,6 +83,7 @@ async def find_episode(podcast, title=""):
 
 @register_function("play_podcast", PLAY_PODCAST_DESC, ToolType.SYSTEM_CTL)
 async def play_podcast(conn: "ConnectionHandler", podcast: str, episode: str = ""):
+    sentence_id = conn.sentence_id
     try:
         found = await asyncio.wait_for(find_episode(podcast, episode or ""), MAX_S)
     except Exception as e:
@@ -93,5 +94,5 @@ async def play_podcast(conn: "ConnectionHandler", podcast: str, episode: str = "
         return ActionResponse(Action.REQLLM, f"Non trovo {wanted} podcast {podcast}.", None)
     _, when, title, url = found
     text = f"Ecco la puntata del {italian_date(datetime.fromtimestamp(when))}: {title}."
-    play_stream(conn, text, url)
+    play_stream(conn, text, url, sentence_id)
     return ActionResponse(Action.RECORD, f"In onda {title}; si ferma con il tasto centrale", text)

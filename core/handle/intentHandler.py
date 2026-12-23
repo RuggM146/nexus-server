@@ -231,20 +231,21 @@ async def process_intent_result(
 
 
 def speak_txt(conn: "ConnectionHandler", text):
+    sentence_id = conn.sentence_id  # once: an interruption meanwhile changes it
     # 记录文本到 sentence_id 映射
-    conn.tts.store_tts_text(conn.sentence_id, text)
+    conn.tts.store_tts_text(sentence_id, text)
 
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
-            sentence_id=conn.sentence_id,
+            sentence_id=sentence_id,
             sentence_type=SentenceType.FIRST,
             content_type=ContentType.ACTION,
         )
     )
-    conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=text)
+    conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=text, sentence_id=sentence_id)
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
-            sentence_id=conn.sentence_id,
+            sentence_id=sentence_id,
             sentence_type=SentenceType.LAST,
             content_type=ContentType.ACTION,
         )

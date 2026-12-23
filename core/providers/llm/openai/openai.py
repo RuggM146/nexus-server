@@ -3,6 +3,7 @@ import openai
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from openai.types import CompletionUsage
 from config.logger import setup_logging
+from core import quota
 from core.utils.util import check_model_key
 from core.providers.llm.base import LLMProviderBase
 from urllib.parse import urlparse
@@ -101,7 +102,8 @@ class LLMProvider(LLMProviderBase):
         if model_key_msg:
             logger.bind(tag=TAG).error(model_key_msg)
         # By default a connection idle for 5 s is closed: every question paid for a new one
-        http = openai.DefaultHttpxClient(limits=httpx.Limits(max_connections=20, keepalive_expiry=120))
+        http = openai.DefaultHttpxClient(limits=httpx.Limits(max_connections=20, keepalive_expiry=120),
+                                          event_hooks={"response": [quota.httpx_hook]})
         self.backup = config.get("backup") or {}
         # With a backup nobody retries: out of quota, Groq asks to wait up to a minute, in silence
         retries = {"max_retries": 0} if self.backup.get("api_key") else {}

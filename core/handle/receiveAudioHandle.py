@@ -1,5 +1,6 @@
 import time
 import json
+import uuid
 import asyncio
 from typing import TYPE_CHECKING
 
@@ -98,13 +99,15 @@ async def startToChat(conn: "ConnectionHandler", text):
         # 如果意图已被处理，不再进行聊天
         return
 
+    # A late "stop" of the answer before must not close this one (send_tts_message)
+    sentence_id = conn.sentence_id = uuid.uuid4().hex
     # 意图未被处理，继续常规聊天流程，使用实际文本内容
     await send_stt_message(conn, actual_text)
 
     # 准备开始新会话
     conn.client_abort = False
 
-    conn.executor.submit(conn.chat, actual_text)
+    conn.executor.submit(conn.chat, actual_text, sentence_id)
 
 
 async def no_voice_close_connect(conn: "ConnectionHandler", have_voice):

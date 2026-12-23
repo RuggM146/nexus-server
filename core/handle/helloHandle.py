@@ -12,6 +12,7 @@ from core.utils.dialogue import Message
 from core.utils.util import audio_to_data, audio_file_to_wav_bytes
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.wakeup_word import WakeupWordsConfig
+from core.handle.nexusEvents import send_colors, send_event
 from core.handle.sendAudioHandle import sendAudioMessage, send_tts_message
 from core.utils.util import remove_punctuation_and_length, opus_datas_to_wav_bytes
 from core.providers.tools.device_mcp import (
@@ -67,6 +68,7 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
             conn.client_aec = True
 
     await conn.websocket.send(json.dumps(conn.welcome_msg))
+    await send_colors(conn)
 
     # The device waits for the server hello before processing MCP messages.
     if features and features.get("mcp"):
@@ -85,6 +87,7 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     if filtered_text.lower() not in conn.config.get("wakeup_words", []):
         return False
     if not enable_wakeup_words_response_cache:
+        await send_event(conn, "nothing")
         return True
 
     # 等待tts初始化，最多等待3秒
