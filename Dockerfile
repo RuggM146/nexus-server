@@ -13,11 +13,12 @@ ENV TZ=Europe/Rome
 
 # Copy requirements and install
 COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
-    pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
 COPY . .
+# Render's disk is new at every start: without this the server's own code would be compiled each time
+RUN python -m compileall -q .
 
 # Expose ports (8000 for WebSocket, 8003 for HTTP/OTA)
 EXPOSE 8000 8003

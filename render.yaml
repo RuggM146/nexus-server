@@ -6,8 +6,10 @@ services:
     region: frankfurt
     dockerfilePath: ./Dockerfile
     envVars:
-      # Chiave SiliconFlow per ASR, LLM e TTS (non va mai scritta nel repository)
-      - key: SILICONFLOW_API_KEY
+      # Le chiavi non vanno mai scritte nel repository
+      - key: GEMINI_API_KEY  # risposte
+        sync: false
+      - key: GROQ_API_KEY  # trascrizione e modello di riserva
         sync: false
       # Password della Web Console: senza, /api/* risponde solo da localhost
       - key: WEB_ADMIN_TOKEN
