@@ -1,26 +1,22 @@
-import os
 import io
 import wave
 import uuid
 import time
 import queue
 import re
-import shutil
 import asyncio
-import tempfile
 import traceback
 import threading
 
 from abc import ABC, abstractmethod
 from config.logger import setup_logging
-from core.providers.asr.dto.dto import InterfaceType
 from core.handle.receiveAudioHandle import startToChat
 from core.handle.intentHandler import speak_txt
 from core.handle.nexusEvents import send_event
 from core.handle.sendAudioHandle import send_stt_message
 from core.utils.util import get_system_error_response, remove_punctuation_and_length
 from core.handle.receiveAudioHandle import handleAudioMessage
-from typing import Optional, Tuple, List, NamedTuple, TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 
 
 if TYPE_CHECKING:
@@ -37,9 +33,6 @@ EARLY_PAUSE_MS = 400  # half of the pauses this long are the end of the sentence
 
 
 class ASRProviderBase(ABC):
-    def __init__(self):
-        pass
-
     # 打开音频通道
     async def open_audio_channels(self, conn: "ConnectionHandler"):
         conn.asr_priority_thread = threading.Thread(
@@ -81,53 +74,45 @@ class ASRProviderBase(ABC):
 
             # The text is asked for at the first pause, so it is ready when the pause turns out to be
             # the end; a finished question needs no longer pause
-            if conn.asr.interface_type != InterfaceType.STREAM and not conn.client_voice_stop:
+            if not conn.client_voice_stop:
                 if audio_have_voice:
                     conn.early_text = None
                 elif conn.early_text is None and conn.vad_silence_ms >= EARLY_PAUSE_MS:
                     conn.early_text = asyncio.ensure_future(
-                        self.speech_to_text_wrapper([b"".join(conn.asr_audio)], conn.session_id)
+                        self.transcribe(b"".join(conn.asr_audio))
                     )
                 elif conn.early_text and conn.early_text.done():
-                    text = conn.early_text.result()[0]
+                    text = conn.early_text.result()
                     conn.client_voice_stop = isinstance(text, str) and text.rstrip().endswith("?")
 
             # 自动模式下通过VAD检测到语音停止时触发识别
-            if conn.asr.interface_type != InterfaceType.STREAM and conn.client_voice_stop:
+            if conn.client_voice_stop:
                 # 直接使用asr_audio中的PCM数据
                 pcm_bytes = b"".join(conn.asr_audio)
                 conn.asr_audio = []  # a "listen stop" arriving meanwhile would answer the same audio twice
                 # 检查是否有足够的音频数据（每帧1920字节，15帧约28800字节）
                 if len(pcm_bytes) > 1920 * 15:
-                    await self.handle_voice_stop(conn, [pcm_bytes])
+                    await self.handle_voice_stop(conn, pcm_bytes)
                 conn.reset_audio_states()
 
-    async def _transcribe(self, conn: "ConnectionHandler", audio: List[bytes]):
-        early = await conn.early_text if conn.early_text else (None, None)
-        return early if early[0] is not None else await self.speech_to_text_wrapper(audio, conn.session_id)
-
     # 处理语音停止
-    async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes]):
+    async def handle_voice_stop(self, conn: "ConnectionHandler", pcm_bytes: bytes):
         await send_event(conn, "thinking")
         aborts = conn.aborts
         try:
-            total_start_time = time.monotonic()
-
-            raw_text, _ = await self._transcribe(conn, asr_audio_task)
-            if raw_text and NOISE.fullmatch(raw_text):
-                raw_text = ""
-            if raw_text:
-                logger.bind(tag=TAG).debug(f"识别文本: {raw_text}")
-            logger.bind(tag=TAG).debug(f"总处理耗时: {time.monotonic() - total_start_time:.3f}s")
-
-            text_len, _ = remove_punctuation_and_length(raw_text or "")
-            self.stop_ws_connection()
+            started = time.monotonic()
+            text = await conn.early_text if conn.early_text else None
+            if text is None:
+                text = await self.transcribe(pcm_bytes)
+            if text and NOISE.fullmatch(text):
+                text = ""
+            logger.bind(tag=TAG).debug(f"识别文本: {text}，总处理耗时: {time.monotonic() - started:.3f}s")
 
             if conn.aborts != aborts:
                 return  # interrupted while it was being understood: nobody waits for this answer any more
-            if text_len > 0:
-                await startToChat(conn, raw_text)
-            elif raw_text is None:  # say so: silence looks like a question not heard
+            if remove_punctuation_and_length(text or "")[0] > 0:
+                await startToChat(conn, text)
+            elif text is None:  # say so: silence looks like a question not heard
                 conn.sentence_id = uuid.uuid4().hex
                 conn.client_abort = False
                 await send_stt_message(conn, "")
@@ -136,132 +121,19 @@ class ASRProviderBase(ABC):
                 await send_event(conn, "nothing")
         except Exception as e:
             await send_event(conn, "nothing")
-            logger.bind(tag=TAG).error(f"处理语音停止失败: {e}")
-            import traceback
-
+            logger.bind(tag=TAG).error(f"处理语音停止失败: {e!r}")
             logger.bind(tag=TAG).debug(f"异常详情: {traceback.format_exc()}")
 
-    def stop_ws_connection(self):
-        pass
-
-    async def close(self):
-        pass
-
-    class AudioArtifacts(NamedTuple):
-        pcm_frames: List[bytes]
-        """PCM音频帧列表"""
-        pcm_bytes: bytes
-        """合并后的PCM音频字节数据"""
-        file_path: Optional[str]
-        """WAV文件路径"""
-        temp_path: Optional[str]
-        """临时WAV文件路径"""
-
-    def get_current_artifacts(self) -> Optional["ASRProviderBase.AudioArtifacts"]:
-        return self._current_artifacts
-
-    def requires_file(self) -> bool:
-        """是否需要文件输入"""
-        return False
-
-    def prefers_temp_file(self) -> bool:
-        """是否优先使用临时文件"""
-        return False
-
-    def build_temp_file(self, pcm_bytes: bytes) -> Optional[str]:
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_file:
-                temp_path = temp_file.name
-            with wave.open(temp_path, "wb") as wav_file:
-                wav_file.setnchannels(1)
-                wav_file.setsampwidth(2)
-                wav_file.setframerate(16000)
-                wav_file.writeframes(pcm_bytes)
-            return temp_path
-        except Exception as e:
-            logger.bind(tag=TAG).error(f"临时音频文件生成失败: {e}")
-            return None
-
-    def save_audio_to_file(self, pcm_data: List[bytes], session_id: str) -> str:
-        """PCM数据保存为WAV文件"""
-        module_name = __name__.split(".")[-1]
-        file_name = f"asr_{module_name}_{session_id}_{uuid.uuid4()}.wav"
-        file_path = os.path.join(self.output_dir, file_name)
-
-        with wave.open(file_path, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)  # 2 bytes = 16-bit
-            wf.setframerate(16000)
-            wf.writeframes(b"".join(pcm_data))
-
-        return file_path
-
-    async def speech_to_text_wrapper(
-        self, pcm_data: List[bytes], session_id: str
-    ) -> Tuple[Optional[str], Optional[str]]:
-        file_path = None
-        temp_path = None
-        try:
-            combined_pcm_data = b"".join(pcm_data)
-
-            free_space = shutil.disk_usage(self.output_dir).free
-            if free_space < len(combined_pcm_data) * 2:
-                raise OSError("磁盘空间不足")
-
-            if self.requires_file() and self.prefers_temp_file():
-                temp_path = self.build_temp_file(combined_pcm_data)
-
-            if (hasattr(self, "delete_audio_file") and not self.delete_audio_file) or (
-                self.requires_file() and not self.prefers_temp_file()
-            ):
-                file_path = self.save_audio_to_file(pcm_data, session_id)
-
-            if len(combined_pcm_data) == 0:
-                artifacts = None
-            else:
-                artifacts = ASRProviderBase.AudioArtifacts(
-                    pcm_frames=pcm_data,
-                    pcm_bytes=combined_pcm_data,
-                    file_path=file_path,
-                    temp_path=temp_path,
-                )
-
-            text, _ = await self.speech_to_text(
-                pcm_data, session_id, artifacts
-            )
-            return text, file_path
-        except OSError as e:
-            logger.bind(tag=TAG).error(f"文件操作错误: {e}")
-            return None, None
-        except Exception as e:
-            logger.bind(tag=TAG).error(f"语音识别失败: {e}")
-            return None, None
-        finally:
-            try:
-                if temp_path and os.path.exists(temp_path):
-                    os.unlink(temp_path)
-                if (
-                    hasattr(self, "delete_audio_file")
-                    and self.delete_audio_file
-                    and file_path
-                    and os.path.exists(file_path)
-                ):
-                    os.remove(file_path)
-            except Exception as e:
-                logger.bind(tag=TAG).error(f"文件清理失败: {e}")
+    async def transcribe(self, pcm_bytes: bytes) -> Optional[str]:
+        """The words of 16 kHz mono audio: None = failed, "" = no words heard."""
+        wav = io.BytesIO()
+        with wave.open(wav, "wb") as f:
+            f.setnchannels(1)
+            f.setsampwidth(2)
+            f.setframerate(16000)
+            f.writeframes(pcm_bytes)
+        return await self.speech_to_text(wav.getvalue())
 
     @abstractmethod
-    async def speech_to_text(
-        self,
-        opus_data: List[bytes],
-        session_id: str,
-        artifacts: Optional[AudioArtifacts] = None,
-    ) -> Tuple[Optional[str], Optional[str]]:
-        """将语音数据转换为文本
-
-        :param opus_data: 输入的Opus音频数据
-        :param session_id: 会话ID
-        :param artifacts: 音频工件，包含PCM数据、文件路径等
-        :return: 识别结果文本和文件路径（如果有）
-        """
-        pass
+    async def speech_to_text(self, wav: bytes) -> Optional[str]:
+        """The words of a WAV file: None = failed, "" = no words heard."""

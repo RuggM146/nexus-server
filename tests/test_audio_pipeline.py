@@ -301,14 +301,9 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
     answers, requests = [first, second], []
 
     class ASR(base.ASRProviderBase):
-        interface_type = base.InterfaceType.NON_STREAM
-
-        async def speech_to_text(self, *a):
-            pass
-
-        async def speech_to_text_wrapper(self, audio, session_id):
-            requests.append(len(audio[0]))
-            return answers[len(requests) - 1], None
+        async def speech_to_text(self, wav):
+            requests.append(wav)
+            return answers[len(requests) - 1]
 
     async def send(message):
         events.append(json.loads(message)["event"])
@@ -344,7 +339,7 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
     ("gemini", True, ["whisper-a", "gemini"]),  # no answer at all: the same server is not asked twice
     (None, False, ["whisper-a", "whisper-b", "gemini"]),
 ])
-def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, working, offline, models):
+def test_out_of_quota_another_model_listens(stubs, monkeypatch, working, offline, models):
     import asyncio
     import httpx
     from core.providers.asr import openai as provider
@@ -361,12 +356,10 @@ def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, workin
                                      json=lambda: answer, raise_for_status=lambda: None)
 
     monkeypatch.setattr(provider.CLIENT, "post", post)
-    wav = tmp_path / "a.wav"
-    wav.write_bytes(b"RIFF")
-    asr = provider.ASRProvider({"api_key": "k", "base_url": "u", "model_name": "whisper-a", "output_dir": str(tmp_path),
+    asr = provider.ASRProvider({"api_key": "k", "base_url": "u", "model_name": "whisper-a",
                                 "backup_models": ["whisper-b"],
-                                "chat_backup": {"url": "g", "api_key": "k", "model_name": "gemini", "prompt": "p"}}, True)
-    text, _ = asyncio.run(asr.speech_to_text([], "s", types.SimpleNamespace(file_path=str(wav))))
+                                "chat_backup": {"url": "g", "api_key": "k", "model_name": "gemini", "prompt": "p"}})
+    text = asyncio.run(asr.speech_to_text(b"RIFF"))
     assert text == ("Che ore sono?" if working else None) and asked == models
 
 
@@ -498,16 +491,15 @@ def test_a_silent_connection_is_closed_with_everything_it_holds(conversation):
     async def scenario(conn):
         closed = []
 
-        async def close(name):
-            closed.append(name)
+        async def close():
+            closed.append(conn.executor)  # by then the threads are free: it can wait for the board 10 s
 
-        conn.websocket.close = lambda: close("websocket")
-        conn.asr = types.SimpleNamespace(close=lambda: close("asr"))
+        conn.websocket.close = close
         conn.vad, conn.device_id, conn.timeout_seconds, conn.last_activity_time = None, None, 1, 1.0
         executor = conn.executor
         conn.timeout_task = asyncio.create_task(conn._check_timeout())
         await conn.timeout_task
-        assert closed == ["asr", "websocket"] and conn.executor is None and conn.stop_event.is_set()
+        assert closed == [None] and conn.stop_event.is_set()
         conn.executor = executor  # for the fixture
 
     conversation(_Model(), scenario)

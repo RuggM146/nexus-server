@@ -15,11 +15,10 @@ from core.utils.util import (
 )
 from typing import Dict, Any
 from collections import deque
-from core.utils.modules_initialize import initialize_tts, initialize_asr
+from core.utils.modules_initialize import initialize_tts
 from concurrent.futures import ThreadPoolExecutor
 from core.utils.dialogue import Message, Dialogue
 from core.chat_history import save_dialogue, restore_dialogue
-from core.providers.asr.dto.dto import InterfaceType
 from core.handle.textHandle import handleTextMessage
 from core.providers.tools.unified_tool_handler import UnifiedToolHandler
 from plugins_func.loadplugins import auto_import_modules
@@ -75,11 +74,9 @@ class ConnectionHandler:
         self.executor = ThreadPoolExecutor(max_workers=5)
 
         # 依赖的组件
-        self.vad = None
-        self.asr = None
+        self.vad = _vad  # shared: what they remember of a conversation is in here
+        self.asr = _asr
         self.tts = None
-        self._asr = _asr
-        self._vad = _vad
         self.llm = _llm
         self.board = None  # its document, set by the server for the enrolled board only (core/board_link.py)
 
@@ -245,11 +242,6 @@ class ConnectionHandler:
                 )
 
             """初始化本地组件"""
-            if self.vad is None:
-                self.vad = self._vad
-            if self.asr is None:
-                self.asr = self._initialize_asr()
-
             # 打开语音识别通道
             asyncio.run_coroutine_threadsafe(
                 self.asr.open_audio_channels(self), self.loop
@@ -280,23 +272,6 @@ class ConnectionHandler:
     def _initialize_tts(self):
         """初始化TTS"""
         return initialize_tts(self.config)
-
-    def _initialize_asr(self):
-        """初始化ASR"""
-        if (
-                self._asr is not None
-                and hasattr(self._asr, "interface_type")
-                and self._asr.interface_type == InterfaceType.LOCAL
-        ):
-            # 如果公共ASR是本地服务，则直接返回
-            # 因为本地一个实例ASR，可以被多个连接共享
-            asr = self._asr
-        else:
-            # 如果公共ASR是远程服务，则初始化一个新实例
-            # 因为远程ASR，涉及到websocket连接和接收线程，需要每个连接一个实例
-            asr = initialize_asr(self.config)
-
-        return asr
 
     def _initialize_intent(self):
         self.intent_type = self.config["Intent"][
@@ -668,8 +643,6 @@ class ConnectionHandler:
 
             if self.tts:
                 await self.tts.close()
-            if self.asr:
-                await self.asr.close()
             if self.executor:
                 self.executor.shutdown(wait=False)
                 self.executor = None

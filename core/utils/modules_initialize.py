@@ -94,7 +94,6 @@ def initialize_asr(config):
     new_asr = asr.create_instance(
         asr_type,
         config["ASR"][select_asr_module],
-        str(config.get("delete_audio", True)).lower() in ("true", "1", "yes"),
     )
     logger.bind(tag=TAG).info("ASR模块初始化完成")
     return new_asr

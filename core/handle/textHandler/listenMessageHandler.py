@@ -1,11 +1,9 @@
 import time
-import asyncio
 from typing import Dict, Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 
-from core.providers.asr.dto.dto import InterfaceType
 from core.handle.receiveAudioHandle import startToChat
 from core.handle.textMessageHandler import TextMessageHandler
 from core.handle.textMessageType import TextMessageType
@@ -36,17 +34,10 @@ class ListenTextMessageHandler(TextMessageHandler):
                 return
 
             conn.client_voice_stop = True
-            if conn.asr.interface_type == InterfaceType.STREAM:
-                # 流式模式下，发送结束请求
-                asyncio.create_task(conn.asr._send_stop_request())
-            else:
-                # 非流式模式：直接触发ASR识别
-                if len(conn.asr_audio) > 0:
-                    asr_audio_task = conn.asr_audio.copy()
-                    conn.reset_audio_states()
-
-                    if len(asr_audio_task) > 0:
-                        await conn.asr.handle_voice_stop(conn, asr_audio_task)
+            if conn.asr_audio:
+                pcm_bytes = b"".join(conn.asr_audio)
+                conn.reset_audio_states()
+                await conn.asr.handle_voice_stop(conn, pcm_bytes)
         elif msg_json["state"] == "detect":
             conn.client_have_voice = False
             conn.reset_audio_states()
