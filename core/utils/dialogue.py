@@ -54,9 +54,7 @@ class Dialogue:
             dialogue.append({"role": m.role, "content": m.content})
 
     def get_llm_dialogue(self) -> List[Dict[str, str]]:
-        # 直接调用get_llm_dialogue_with_memory，传入None作为memory_str
-        # 这样确保说话人功能在所有调用路径下都生效
-        return self.get_llm_dialogue_with_memory(None, None)
+        return self.get_llm_dialogue_with_memory()
 
     def update_system_message(self, new_content: str):
         """更新或添加系统消息"""
@@ -98,8 +96,7 @@ class Dialogue:
         return result
 
     def get_llm_dialogue_with_memory(
-            self, memory_str: str = None, voiceprint_config: dict = None,
-            current_speaker: str = None,
+            self, memory_str: str = None
     ) -> List[Dict[str, str]]:
         # 构建对话
         dialogue = []
@@ -125,31 +122,6 @@ class Dialogue:
                     full_prompt,
                     flags=re.DOTALL,
                 )
-
-            # 追加说话人信息
-            try:
-                current_speaker_name = (current_speaker or "").strip()
-                # 仅在本轮注入了有效身份时才输出 speakers_info，避免列表里的名字每轮
-                # 重复出现诱导模型反复称呼；后续轮不再注入身份，靠对话历史首轮保留
-                if current_speaker_name and current_speaker_name != "未知说话人":
-                    speakers = voiceprint_config.get("speakers", [])
-                    speakers_info = "\n<speakers_info>"
-                    speakers_info += f"\n当前说话人：{current_speaker_name}"
-                    for speaker_str in speakers:
-                        try:
-                            parts = speaker_str.split(",", 2)
-                            if len(parts) >= 2:
-                                name = parts[1].strip()
-                                description = (
-                                    parts[2].strip() if len(parts) >= 3 else ""
-                                )
-                                speakers_info += f"\n- {name}：{description}"
-                        except:
-                            pass
-                    speakers_info += "\n</speakers_info>"
-                    full_prompt += speakers_info
-            except:
-                pass
 
             dialogue.append({"role": "system", "content": full_prompt})
 

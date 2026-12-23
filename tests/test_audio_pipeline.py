@@ -28,9 +28,7 @@ def stubs(monkeypatch):
         "opuslib_next": {},
         "core.utils.opus_encoder_utils": {},
         "config.logger": {"setup_logging": lambda *a, **k: _Logger()},
-        "core.handle.reportHandle": {"enqueue_tts_report": None},
         "core.handle.sendAudioHandle": {"sendAudioMessage": None},
-        "core.utils.output_counter": {"add_device_output": None},
     }.items():
         monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**attrs))
     for name in ("core.utils.util", "core.providers.tts.base"):
@@ -246,8 +244,6 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
     monkeypatch.setitem(sys.modules, "core.handle.sendAudioHandle", types.SimpleNamespace(send_stt_message=send_stt_message))
     monkeypatch.setitem(sys.modules, "core.handle.intentHandler",
                         types.SimpleNamespace(speak_txt=lambda conn, text: spoken.append(text)))
-    monkeypatch.setitem(sys.modules, "core.handle.reportHandle",
-                        types.SimpleNamespace(enqueue_asr_report=lambda *a: None, enqueue_tts_report=None))
     base = importlib.import_module("core.providers.asr.base")
     answers, requests = [first, second], []
 
@@ -266,7 +262,7 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
 
     events = []
     conn = types.SimpleNamespace(client_listen_mode="auto", asr_audio=[], client_have_voice=True, client_voice_stop=False,
-                                 vad_silence_ms=0, early_text=None, config={"system_error_response": "Riprova."}, session_id="s", voiceprint_provider=None, asr=ASR(),
+                                 vad_silence_ms=0, early_text=None, config={"system_error_response": "Riprova."}, session_id="s", asr=ASR(),
                                  aborts=0, websocket=types.SimpleNamespace(send=send), logger=_Logger())
     conn.reset_audio_states = lambda: conn.asr_audio.clear()
 
@@ -379,11 +375,11 @@ def conversation(monkeypatch):
                 logger=_Logger(), config={"system_error_response": "Riprova."}, session_id="s", sample_rate=24000,
                 websocket=types.SimpleNamespace(send=send), dialogue=connection.Dialogue(), llm=model, memory=None,
                 board=memories and types.SimpleNamespace(memory_prompt=lambda: memories), client_abort=False, aborts=0,
-                client_is_speaking=False, client_listen_mode="auto", client_aec=False, need_bind=False, max_output_size=0,
-                sentence_id=None, intent_type="function_call", current_speaker=None, introduced_speakers=set(),
-                system_introduced_speakers=set(), features={"emoji": False}, conn_from_mqtt_gateway=False, calling=False,
-                close_after_chat=False, report_queue=connection.queue.Queue(), report_tts_enable=False, report_asr_enable=False,
-                chat_history_conf=0, read_config_from_api=False, cmd_exit=[], last_activity_time=0, headers={}, question_time=0, marks={},
+                client_is_speaking=False, client_listen_mode="auto", client_aec=False,
+                sentence_id=None, intent_type="function_call",
+                features={"emoji": False}, conn_from_mqtt_gateway=False, calling=False,
+                close_after_chat=False,
+                cmd_exit=[], last_activity_time=0, headers={}, question_time=0, marks={},
                 func_handler=types.SimpleNamespace(get_functions=lambda: [], handle_llm_function_call=call),
             )
             conn.dialogue.put(connection.Message(role="system", content="Sei Nexus.\n<memory>\n</memory>"))

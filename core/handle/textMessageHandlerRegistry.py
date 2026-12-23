@@ -6,7 +6,6 @@ from core.handle.textHandler.listenMessageHandler import ListenTextMessageHandle
 from core.handle.textHandler.mcpMessageHandler import McpTextMessageHandler
 from core.handle.textHandler.nexusMessageHandler import NexusTextMessageHandler
 from core.handle.textMessageHandler import TextMessageHandler
-from core.handle.textHandler.serverMessageHandler import ServerTextMessageHandler
 from core.handle.textHandler.pingMessageHandler import PingMessageHandler
 
 TAG = __name__
@@ -26,7 +25,6 @@ class TextMessageHandlerRegistry:
             AbortTextMessageHandler(),
             ListenTextMessageHandler(),
             McpTextMessageHandler(),
-            ServerTextMessageHandler(),
             PingMessageHandler(),
             NexusTextMessageHandler(),
         ]

@@ -1,5 +1,4 @@
 import os
-import sys
 import copy
 import json
 import re
@@ -9,26 +8,15 @@ import queue
 import asyncio
 import threading
 import traceback
-import subprocess
-import websockets
 import opuslib_next
 import numpy as np
 
 from core.utils.util import (
     extract_json_from_string,
-    check_vad_update,
-    check_asr_update,
-    filter_sensitive_info,
 )
 from typing import Dict, Any
 from collections import deque
-from core.utils.modules_initialize import (
-    initialize_modules,
-    initialize_tts,
-    initialize_asr,
-)
-from core.handle.reportHandle import report, enqueue_tool_report
-from core.providers.tts.default import DefaultTTS
+from core.utils.modules_initialize import initialize_tts, initialize_asr
 from concurrent.futures import ThreadPoolExecutor
 from core.utils.dialogue import Message, Dialogue
 from core.chat_history import save_dialogue, restore_dialogue
@@ -36,14 +24,10 @@ from core.providers.asr.dto.dto import InterfaceType
 from core.handle.textHandle import handleTextMessage
 from core.providers.tools.unified_tool_handler import UnifiedToolHandler
 from plugins_func.loadplugins import auto_import_modules
-from plugins_func.register import Action, ActionResponse, all_function_registry, module_func_map
-from core.auth import AuthenticationError
-from config.config_loader import get_private_config_from_api
+from plugins_func.register import Action, ActionResponse
 from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
 from config.logger import setup_logging, build_module_string, create_connection_logger
-from config.manage_api_client import DeviceNotFoundException, DeviceBindException, generate_and_save_chat_title
 from core.utils.prompt_manager import PromptManager
-from core.utils.voiceprint_provider import VoiceprintProvider
 from core.utils.util import get_system_error_response
 from core.utils import textUtils
 
@@ -72,22 +56,12 @@ class ConnectionHandler:
         self.logger = setup_logging()
         self.server = server  # 保存server实例的引用
 
-        self.need_bind = False  # 是否需要绑定设备
-        self.bind_completed_event = asyncio.Event()
-        self.bind_code = None  # 绑定设备的验证码
-        self.last_bind_prompt_time = 0  # 上次播放绑定提示的时间戳(秒)
-        self.bind_prompt_interval = 60  # 绑定提示播放间隔(秒)
-
-        self.read_config_from_api = self.config.get("read_config_from_api", False)
-
-        self.websocket: websockets.ServerConnection | None = None
+        self.websocket = None
         self.headers = None
         self.device_id = None
         self.client_ip = None
         self.prompt = None
         self.welcome_msg = None
-        self.max_output_size = 0
-        self.chat_history_conf = 0
         self.audio_format = "opus"
         self.sample_rate = 24000  # 默认采样率，从客户端 hello 消息中动态更新
 
@@ -103,13 +77,6 @@ class ConnectionHandler:
         self.stop_event = threading.Event()
         self.executor = ThreadPoolExecutor(max_workers=5)
 
-        # 添加上报线程池
-        self.report_queue = queue.Queue()
-        self.report_thread = None
-        # 未来可以通过修改此处，调节asr的上报和tts的上报，目前默认都开启
-        self.report_asr_enable = self.read_config_from_api
-        self.report_tts_enable = self.read_config_from_api
-
         # 依赖的组件
         self.vad = None
         self.asr = None
@@ -118,9 +85,6 @@ class ConnectionHandler:
         self._vad = _vad
         self.llm = _llm
         self.board = None  # its document, set by the server for the enrolled board only (core/board_link.py)
-
-        # 为每个连接单独管理声纹识别
-        self.voiceprint_provider = None
 
         # vad相关变量
         self.client_audio_buffer = bytearray()
@@ -138,9 +102,6 @@ class ConnectionHandler:
         self.asr_audio = []  # 存储PCM帧列表，供VAD和ASR共享
         self.early_text = None  # transcription started at the first pause (ASRProviderBase.receive_audio)
         self.asr_audio_queue = queue.Queue()
-        self.current_speaker = None  # 存储当前说话人
-        self.introduced_speakers = set()  # 已"首次引入"的说话人，控制只在首轮带名字
-        self.system_introduced_speakers = set()  # 已在 system 注入过身份的说话人，控制 system 身份只首轮出现
 
         # llm相关变量
         self.dialogue = Dialogue()
@@ -179,7 +140,7 @@ class ConnectionHandler:
         # 标记当前是否为来电接听模式
         self.incoming_call = None
 
-    async def handle_connection(self, ws: websockets.ServerConnection):
+    async def handle_connection(self, ws):
         try:
             # 获取运行中的事件循环（必须在异步上下文中）
             self.loop = asyncio.get_running_loop()
@@ -230,102 +191,24 @@ class ConnectionHandler:
             self.sample_rate = self.welcome_msg["audio_params"]["sample_rate"]
             self.logger.bind(tag=TAG).info(f"配置输出音频采样率为: {self.sample_rate}")
 
-            # 在后台初始化配置和组件（完全不阻塞主循环）
-            asyncio.create_task(self._background_initialize())
+            # 在线程池中初始化组件（不阻塞主循环）
+            self.executor.submit(self._initialize_components)
 
-            try:
-                async for message in self.websocket:
-                    await self._route_message(message)
-            except websockets.exceptions.ConnectionClosed:
-                self.logger.bind(tag=TAG).info("客户端断开连接")
+            async for message in self.websocket:
+                await self._route_message(message)
 
-        except AuthenticationError as e:
-            self.logger.bind(tag=TAG).error(f"Authentication failed: {str(e)}")
-            return
         except Exception as e:
             stack_trace = traceback.format_exc()
             self.logger.bind(tag=TAG).error(f"Connection error: {str(e)}-{stack_trace}")
             return
         finally:
             try:
-                await self._save_and_close(ws)
+                await self.close(ws)
             except Exception as final_error:
                 self.logger.bind(tag=TAG).error(f"最终清理时出错: {final_error}")
-                # 确保即使保存记忆失败，也要关闭连接
-                try:
-                    await self.close(ws)
-                except Exception as close_error:
-                    self.logger.bind(tag=TAG).error(
-                        f"强制关闭连接时出错: {close_error}"
-                    )
-
-    async def _save_and_close(self, ws):
-        """保存记忆并关闭连接"""
-        try:
-            # 守护线程1：独立生成标题（不依赖记忆模型）
-            # 仅在服务端开启 chat_history 上报时才触发标题生成，
-            # 否则服务端无法按 session_id 反查到对应的 agent/chat_history，
-            # 会抛出"智能体未找到"错误
-            if self.session_id and self.chat_history_conf != 0:
-                def generate_title_task():
-                    try:
-                        loop = asyncio.new_event_loop()
-                        asyncio.set_event_loop(loop)
-                        loop.run_until_complete(
-                            generate_and_save_chat_title(self.session_id)
-                        )
-                    except Exception as e:
-                        self.logger.bind(tag=TAG).error(f"生成标题失败: {e}")
-                    finally:
-                        try:
-                            loop.close()
-                        except Exception:
-                            pass
-
-                threading.Thread(target=generate_title_task, daemon=True).start()
-
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"保存记忆失败: {e}")
-        finally:
-            # 立即关闭连接，不等待记忆保存完成
-            try:
-                await self.close(ws)
-            except Exception as close_error:
-                self.logger.bind(tag=TAG).error(
-                    f"保存记忆后关闭连接失败: {close_error}"
-                )
-
-    async def _discard_message_with_bind_prompt(self):
-        """丢弃消息并检查是否需要播放绑定提示"""
-        current_time = time.time()
-        # 检查是否需要播放绑定提示
-        if current_time - self.last_bind_prompt_time >= self.bind_prompt_interval:
-            self.last_bind_prompt_time = current_time
-            # 复用现有的绑定提示逻辑
-            from core.handle.receiveAudioHandle import check_bind_device
-
-            asyncio.create_task(check_bind_device(self))
 
     async def _route_message(self, message):
         """消息路由"""
-        # 检查是否已经获取到真实的绑定状态
-        if not self.bind_completed_event.is_set():
-            # 还没有获取到真实状态，等待直到获取到真实状态或超时
-            try:
-                await asyncio.wait_for(self.bind_completed_event.wait(), timeout=1)
-            except asyncio.TimeoutError:
-                # 超时仍未获取到真实状态，丢弃消息
-                await self._discard_message_with_bind_prompt()
-                return
-
-        # 已经获取到真实状态，检查是否需要绑定
-        if self.need_bind:
-            # 需要绑定，丢弃消息
-            await self._discard_message_with_bind_prompt()
-            return
-
-        # 不需要绑定，继续处理消息
-
         if isinstance(message, str):
             await handleTextMessage(self, message)
         elif isinstance(message, bytes):
@@ -516,54 +399,6 @@ class ConnectionHandler:
         if not hasattr(conn, "_connection_opus_decoder"):
             conn._connection_opus_decoder = opuslib_next.Decoder(16000, 1)
 
-    async def handle_restart(self, message):
-        """处理服务器重启请求"""
-        try:
-
-            self.logger.bind(tag=TAG).info("收到服务器重启指令，准备执行...")
-
-            # 发送确认响应
-            await self.websocket.send(
-                json.dumps(
-                    {
-                        "type": "server",
-                        "status": "success",
-                        "message": "服务器重启中...",
-                        "content": {"action": "restart"},
-                    }
-                )
-            )
-
-            # 异步执行重启操作
-            def restart_server():
-                """实际执行重启的方法"""
-                time.sleep(1)
-                self.logger.bind(tag=TAG).info("执行服务器重启...")
-                subprocess.Popen(
-                    [sys.executable, "app.py"],
-                    stdin=sys.stdin,
-                    stdout=sys.stdout,
-                    stderr=sys.stderr,
-                    start_new_session=True,
-                )
-                os._exit(0)
-
-            # 使用线程执行重启避免阻塞事件循环
-            threading.Thread(target=restart_server, daemon=True).start()
-
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"重启失败: {str(e)}")
-            await self.websocket.send(
-                json.dumps(
-                    {
-                        "type": "server",
-                        "status": "error",
-                        "message": f"Restart failed: {str(e)}",
-                        "content": {"action": "restart"},
-                    }
-                )
-            )
-
     def _initialize_components(self):
         try:
             if self.tts is None:
@@ -572,9 +407,6 @@ class ConnectionHandler:
             asyncio.run_coroutine_threadsafe(
                 self.tts.open_audio_channels(self), self.loop
             )
-            if self.need_bind:
-                self.bind_completed_event.set()
-                return
             self.selected_module_str = build_module_string(
                 self.config.get("selected_module", {})
             )
@@ -596,8 +428,6 @@ class ConnectionHandler:
             if self.asr is None:
                 self.asr = self._initialize_asr()
 
-            # 初始化声纹识别
-            self._initialize_voiceprint()
             # 打开语音识别通道
             asyncio.run_coroutine_threadsafe(
                 self.asr.open_audio_channels(self), self.loop
@@ -605,8 +435,6 @@ class ConnectionHandler:
 
             """加载意图识别"""
             self._initialize_intent()
-            """初始化上报线程"""
-            self._init_report_threads()
             """更新系统提示词"""
             self._init_prompt_enhancement()
 
@@ -627,29 +455,9 @@ class ConnectionHandler:
             self.change_system_prompt(enhanced_prompt)
             self.logger.bind(tag=TAG).debug("系统提示词已增强更新")
 
-    def _init_report_threads(self):
-        """初始化ASR和TTS上报线程"""
-        if not self.read_config_from_api or self.need_bind:
-            return
-        if self.chat_history_conf == 0:
-            return
-        if self.report_thread is None or not self.report_thread.is_alive():
-            self.report_thread = threading.Thread(
-                target=self._report_worker, daemon=True
-            )
-            self.report_thread.start()
-            self.logger.bind(tag=TAG).info("TTS上报线程已启动")
-
     def _initialize_tts(self):
         """初始化TTS"""
-        tts = None
-        if not self.need_bind:
-            tts = initialize_tts(self.config)
-
-        if tts is None:
-            tts = DefaultTTS(self.config, delete_audio_file=True)
-
-        return tts
+        return initialize_tts(self.config)
 
     def _initialize_asr(self):
         """初始化ASR"""
@@ -667,169 +475,6 @@ class ConnectionHandler:
             asr = initialize_asr(self.config)
 
         return asr
-
-    def _initialize_voiceprint(self):
-        """为当前连接初始化声纹识别"""
-        try:
-            voiceprint_config = self.config.get("voiceprint", {})
-            if voiceprint_config:
-                voiceprint_provider = VoiceprintProvider(voiceprint_config)
-                if voiceprint_provider is not None and voiceprint_provider.enabled:
-                    self.voiceprint_provider = voiceprint_provider
-                    self.logger.bind(tag=TAG).info("声纹识别功能已在连接时动态启用")
-                else:
-                    self.logger.bind(tag=TAG).debug("声纹识别功能启用但配置不完整")
-            else:
-                self.logger.bind(tag=TAG).info("声纹识别功能未启用")
-        except Exception as e:
-            self.logger.bind(tag=TAG).warning(f"声纹识别初始化失败: {str(e)}")
-
-    async def _background_initialize(self):
-        """在后台初始化配置和组件（完全不阻塞主循环）"""
-        try:
-            # 异步获取差异化配置
-            await self._initialize_private_config_async()
-            # 在线程池中初始化组件
-            self.executor.submit(self._initialize_components)
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"后台初始化失败: {e}")
-
-    async def _initialize_private_config_async(self):
-        """从接口异步获取差异化配置（异步版本，不阻塞主循环）"""
-        if not self.read_config_from_api:
-            self.need_bind = False
-            self.bind_completed_event.set()
-            return
-        try:
-            begin_time = time.time()
-            private_config = await get_private_config_from_api(
-                self.config,
-                self.headers.get("device-id"),
-                self.headers.get("client-id", self.headers.get("device-id")),
-            )
-            private_config["delete_audio"] = bool(self.config.get("delete_audio", True))
-            private_config["tts_timeout"] = self.config.get("tts_timeout", 15)
-            self.logger.bind(tag=TAG).info(
-                f"{time.time() - begin_time} 秒，异步获取差异化配置成功: {json.dumps(filter_sensitive_info(private_config), ensure_ascii=False)}"
-            )
-            self.need_bind = False
-            self.bind_completed_event.set()
-        except DeviceNotFoundException as e:
-            self.need_bind = True
-            private_config = {}
-        except DeviceBindException as e:
-            self.need_bind = True
-            self.bind_code = e.bind_code
-            private_config = {}
-        except Exception as e:
-            self.need_bind = True
-            self.logger.bind(tag=TAG).error(f"异步获取差异化配置失败: {e}")
-            private_config = {}
-
-        init_llm, init_tts = False, False
-
-        init_vad = check_vad_update(self.common_config, private_config)
-        init_asr = check_asr_update(self.common_config, private_config)
-
-        if init_vad:
-            self.config["VAD"] = private_config["VAD"]
-            self.config["selected_module"]["VAD"] = private_config["selected_module"][
-                "VAD"
-            ]
-        if init_asr:
-            self.config["ASR"] = private_config["ASR"]
-            self.config["selected_module"]["ASR"] = private_config["selected_module"][
-                "ASR"
-            ]
-        if private_config.get("TTS", None) is not None:
-            init_tts = True
-            self.config["TTS"] = private_config["TTS"]
-            self.config["selected_module"]["TTS"] = private_config["selected_module"][
-                "TTS"
-            ]
-        if private_config.get("LLM", None) is not None:
-            init_llm = True
-            self.config["LLM"] = private_config["LLM"]
-            self.config["selected_module"]["LLM"] = private_config["selected_module"][
-                "LLM"
-            ]
-        if private_config.get("VLLM", None) is not None:
-            self.config["VLLM"] = private_config["VLLM"]
-            self.config["selected_module"]["VLLM"] = private_config["selected_module"][
-                "VLLM"
-            ]
-        if private_config.get("Intent", None) is not None:
-            self.config["Intent"] = private_config["Intent"]
-            model_intent = private_config.get("selected_module", {}).get("Intent", {})
-            self.config["selected_module"]["Intent"] = model_intent
-            # 加载插件配置
-            if model_intent != "Intent_nointent":
-                plugin_from_server = private_config.get("plugins", {})
-                for plugin, config_str in plugin_from_server.items():
-                    plugin_from_server[plugin] = json.loads(config_str)
-                # 将模块级别的插件配置复制到各具体函数名，
-                # 方便后续 per-function 查找描述、news_sources 等配置
-                for module_name, func_names in module_func_map.items():
-                    if module_name in plugin_from_server:
-                        module_config = plugin_from_server[module_name]
-                        for func_name in func_names:
-                            if func_name not in plugin_from_server:
-                                plugin_from_server[func_name] = module_config
-                self.config["plugins"] = plugin_from_server
-                # 将模块级别的插件名展开为具体函数名
-                expanded_functions = []
-                for plugin_key in plugin_from_server.keys():
-                    if plugin_key in all_function_registry:
-                        expanded_functions.append(plugin_key)
-                    elif plugin_key in module_func_map:
-                        expanded_functions.extend(module_func_map[plugin_key])
-                    else:
-                        expanded_functions.append(plugin_key)
-                self.config["Intent"][self.config["selected_module"]["Intent"]][
-                    "functions"
-                ] = expanded_functions
-        if private_config.get("prompt", None) is not None:
-            self.config["prompt"] = private_config["prompt"]
-        # 获取声纹信息
-        if private_config.get("voiceprint", None) is not None:
-            self.config["voiceprint"] = private_config["voiceprint"]
-        if private_config.get("device_max_output_size", None) is not None:
-            self.max_output_size = int(private_config["device_max_output_size"])
-        if private_config.get("chat_history_conf", None) is not None:
-            self.chat_history_conf = int(private_config["chat_history_conf"])
-        if private_config.get("context_providers", None) is not None:
-            self.config["context_providers"] = private_config["context_providers"]
-
-        # 注入替换词到 TTS 模块配置
-        if private_config.get("correct_words", None) is not None:
-            select_tts_module = self.config["selected_module"]["TTS"]
-            self.config["TTS"][select_tts_module]["correct_words"] = private_config[
-                "correct_words"
-            ]
-
-        # 使用 run_in_executor 在线程池中执行 initialize_modules，避免阻塞主循环
-        try:
-            modules = await self.loop.run_in_executor(
-                None,  # 使用默认线程池
-                initialize_modules,
-                self.logger,
-                private_config,
-                init_vad,
-                init_asr,
-                init_llm,
-                init_tts,
-            )
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"初始化组件失败: {e}")
-            modules = {}
-        if modules.get("tts", None) is not None:
-            self.tts = modules["tts"]
-        if modules.get("vad", None) is not None:
-            self.vad = modules["vad"]
-        if modules.get("asr", None) is not None:
-            self.asr = modules["asr"]
-        if modules.get("llm", None) is not None:
-            self.llm = modules["llm"]
 
     def _initialize_intent(self):
         self.intent_type = self.config["Intent"][
@@ -915,17 +560,7 @@ class ConnectionHandler:
         # The board's memories
         memory_str = self.board.memory_prompt() if self.board else None
 
-        # 仅在该说话人首次出现时把身份注入 system，之后靠对话历史首轮保留，
-        # 避免每轮在 system 重复出现名字诱导模型反复称呼
-        speaker_for_system = None
-        cs = (self.current_speaker or "").strip()
-        if cs and cs != "未知说话人" and cs not in self.system_introduced_speakers:
-            self.system_introduced_speakers.add(cs)
-            speaker_for_system = cs
-
-        messages = self.dialogue.get_llm_dialogue_with_memory(
-            memory_str, self.config.get("voiceprint", {}), speaker_for_system
-        )
+        messages = self.dialogue.get_llm_dialogue_with_memory(memory_str)
         if functions is not None:
             # 使用支持functions的streaming接口
             llm_responses = self.llm.response_with_functions(self.session_id, messages, functions=functions)
@@ -1039,9 +674,8 @@ class ConnectionHandler:
                         f"function_name={tool_call_data['name']}, function_id={tool_call_data['id']}, function_arguments={tool_call_data['arguments']}"
                     )
 
-                    # 使用公共方法上报工具调用
                     try:
-                        tool_input = json.loads(tool_call_data.get("arguments") or "{}")
+                        json.loads(tool_call_data.get("arguments") or "{}")
                     except ValueError:  # cut short: the model hears of it, and its history stays readable
                         tool_call_data["arguments"] = "{}"
                         tool_results.append((
@@ -1049,26 +683,21 @@ class ConnectionHandler:
                             tool_call_data
                         ))
                         continue
-                    enqueue_tool_report(self, tool_call_data['name'], tool_input)
-
                     future = asyncio.run_coroutine_threadsafe(
                         self.func_handler.handle_llm_function_call(
                             self, tool_call_data
                         ),
                         self.loop,
                     )
-                    futures_with_data.append((future, tool_call_data, tool_input))
+                    futures_with_data.append((future, tool_call_data))
 
                 # 工具调用超时时间，可配置，默认30秒
                 tool_call_timeout = int(self.config.get("tool_call_timeout", 30))
                 # 等待协程结束（实际等待时长为最慢的那个）
-                for future, tool_call_data, tool_input in futures_with_data:
+                for future, tool_call_data in futures_with_data:
                     try:
                         result = future.result(timeout=tool_call_timeout)
                         tool_results.append((result, tool_call_data))
-                        # 使用公共方法上报工具调用结果
-                        enqueue_tool_report(self, tool_call_data['name'], tool_input, str(result.result) if result.result else None, report_tool_call=False)
-
                     except Exception as e:
                         self.logger.bind(tag=TAG).error(
                             f"工具调用超时或异常: {tool_call_data['name']}, 错误: {e}"
@@ -1078,8 +707,6 @@ class ConnectionHandler:
                             ActionResponse(action=Action.ERROR, result="The tool did not answer in time."),
                             tool_call_data
                         ))
-                        # 上报工具调用错误
-                        enqueue_tool_report(self, tool_call_data['name'], tool_input, str(e), report_tool_call=False)
 
                 # 统一处理工具调用结果
                 if tool_results:
@@ -1205,40 +832,6 @@ class ConnectionHandler:
                     )
 
             self._answer(None, depth + 1, sentence_id)
-
-    def _report_worker(self):
-        """聊天记录上报工作线程"""
-        while not self.stop_event.is_set():
-            try:
-                # 从队列获取数据，设置超时以便定期检查停止事件
-                item = self.report_queue.get(timeout=1)
-                if item is None:  # 检测毒丸对象
-                    break
-                try:
-                    # 检查线程池状态
-                    if self.executor is None:
-                        continue
-                    # 提交任务到线程池
-                    self.executor.submit(self._process_report, *item)
-                except Exception as e:
-                    self.logger.bind(tag=TAG).error(f"聊天记录上报线程异常: {e}")
-            except queue.Empty:
-                continue
-            except Exception as e:
-                self.logger.bind(tag=TAG).error(f"聊天记录上报工作线程异常: {e}")
-
-        self.logger.bind(tag=TAG).info("聊天记录上报线程已退出")
-
-    def _process_report(self, type, text, audio_data, report_time):
-        """处理上报任务"""
-        try:
-            # 执行异步上报（在事件循环中运行）
-            asyncio.run(report(self, type, text, audio_data, report_time))
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"上报处理异常: {e}")
-        finally:
-            # 标记任务完成
-            self.report_queue.task_done()
 
     def clearSpeakStatus(self):
         self.client_is_speaking = False
@@ -1367,7 +960,6 @@ class ConnectionHandler:
             for q in [
                 self.tts.tts_text_queue,
                 self.tts.tts_audio_queue,
-                self.report_queue,
             ]:
                 if not q:
                     continue
@@ -1420,9 +1012,6 @@ class ConnectionHandler:
         try:
             while not self.stop_event.is_set():
                 last_activity_time = self.last_activity_time
-                if self.need_bind:
-                    last_activity_time = self.first_activity_time
-
                 # 检查是否超时（只有在时间戳已初始化的情况下）
                 if last_activity_time > 0.0:
                     current_time = time.time() * 1000

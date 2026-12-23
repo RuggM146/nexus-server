@@ -7,6 +7,5 @@ class TextMessageType(Enum):
     ABORT = "abort"
     LISTEN = "listen"
     MCP = "mcp"
-    SERVER = "server"
     PING = "ping"
     NEXUS = "nexus"
