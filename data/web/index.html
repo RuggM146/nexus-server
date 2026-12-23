@@ -398,7 +398,7 @@
                         <p role="status"></p>
                     </fieldset>
                 </div>
-                <form class="block" id="f-alarm" data-load="alarms" data-saved="Salvata.">
+                <form class="block" id="f-alarm" data-load="alarms" data-saved="Salvata e accesa.">
                     <header>
                         <h2 id="alarm-title">Nuova sveglia</h2>
                         <p class="hint">Suona per due minuti, anche senza internet. Si ferma con il tasto K2 o con la parola di risveglio.</p>
@@ -486,7 +486,7 @@
                     <header><h2><label for="minutes">Spegni tra… minuti</label></h2><p class="hint">Ferma da sola la musica o la radio, per addormentarsi.</p></header>
                     <fieldset data-live disabled>
                         <div class="fields"><input type="number" id="minutes" min="1" max="600" value="30" required></div>
-                        <div class="save"><button>Imposta</button><button type="button" class="quiet" id="no-off" hidden>Non spegnere più</button><p id="off-in" class="hint"></p></div>
+                        <div class="save"><button>Imposta</button><button type="button" class="quiet" id="off-now">Ferma adesso</button><button type="button" class="quiet" id="no-off" hidden>Non spegnere più</button><p id="off-in" class="hint"></p></div>
                         <p role="status"></p>
                     </fieldset>
                 </form>
@@ -1089,8 +1089,10 @@
         function boardState() {
             if (problem) return ['off', 'Il server non risponde', 'riprovo da solo ogni pochi secondi'];
             if (!live || !board) return ['wait', 'Un momento…', ''];
-            if (live.active_sessions > 0) return ['talking', 'In conversazione', 'qualcuno gli sta parlando'];
             const { state, pairing } = board;
+            // The channel stays open for 3 minutes after the last answer
+            const resting = board.connected && ['idle', 'music'].includes(state.device);
+            if (live.active_sessions > 0 && !resting) return ['talking', 'In conversazione', 'qualcuno gli sta parlando'];
             if (board.connected) return ['on', 'Collegato', state.ringing ? 'suona una sveglia'
                 : state.mic_off ? 'microfono spento: si riaccende con il tasto BOOT'
                 : state.music?.playing ? 'suona la musica' : `pronto: di' «${device?.wake_word || 'nexus'}»`];
@@ -1241,6 +1243,7 @@
         for (const button of document.querySelectorAll('[data-action]')) {
             button.onclick = () => order(near(button), '/api/music', { action: button.dataset.action }, 'Fatto.');
         }
+        $('off-now').onclick = () => order(statusOf($('f-off')), '/api/music', { action: 'stop' }, 'Fatto.');  // the radio too
         $('no-off').onclick = () => order(statusOf($('f-off')), '/api/music', { action: 'stop_in', minutes: 0 }, 'Non si ferma più da solo.');
         $('stop-alarm').onclick = () => order(statusOf($('ringing')), '/api/alarms/stop', {}, '');
 
