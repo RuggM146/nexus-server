@@ -10,6 +10,7 @@ import threading
 
 from abc import ABC, abstractmethod
 from config.logger import setup_logging
+from core import watch
 from core.handle.receiveAudioHandle import startToChat
 from core.handle.intentHandler import speak_txt
 from core.handle.nexusEvents import send_event
@@ -104,6 +105,7 @@ class ASRProviderBase(ABC):
             text = await conn.early_text if conn.early_text else None
             if text is None:
                 text = await self.transcribe(pcm_bytes)
+            watch.tell("listening", works=text is not None)
             if text and NOISE.fullmatch(text):
                 text = ""
             logger.bind(tag=TAG).debug(f"识别文本: {text}，总处理耗时: {time.monotonic() - started:.3f}s")

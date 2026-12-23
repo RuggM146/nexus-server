@@ -1,5 +1,8 @@
 import asyncio
+import itertools
 import re
+import time
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 import aiohttp
@@ -27,6 +30,8 @@ SPEECH_CONFIG = (
 )
 # Italian voices end every sentence with 0.8-0.9 s of silence: half of it is enough
 EXTRA_SILENCE_FRAMES = 20
+FIRST_SILENCE_FRAMES = 5  # and begin it with at least 0.16 s
+IDLE_S = 20  # Edge closes an unused connection after about 30 s, and here it still looks open
 # A sentence ends at . ! ? ; : … before a space (so not in "12.5" or "9:30") or at a new line;
 # very short ones ("Certo!") are spoken together with the next
 SENTENCE = re.compile(r".{15,}?(?:[.!?;:…]+[\"”»)]*(?=\s)|\n)", re.S)
@@ -82,7 +87,7 @@ class TTSProvider(TTSProviderBase):
         self.volume = int(config.get("volume") or 50)
         self.set_voice(config.get("voice"), int(config.get("pitch") or 0), int(config.get("rate") or 0))
         self._session = None
-        self._idle = []  # open connections: Edge closes them after about 30 s without requests
+        self._idle = []  # open connections, each with the time of its last use
 
     def set_voice(self, voice, pitch, rate):
         self.voice = voice
@@ -101,15 +106,25 @@ class TTSProvider(TTSProviderBase):
 
     def prepare(self):
         async def open_one():
-            self._idle = [ws for ws in self._idle if not ws.closed] or [await self._connect()]
+            self._idle = self._usable() or [(await self._connect(), time.monotonic())]
 
         asyncio.run_coroutine_threadsafe(open_one(), self.conn.loop)
 
+    def _usable(self):
+        return [(ws, used) for ws, used in self._idle if not ws.closed and time.monotonic() - used < IDLE_S]
+
+    def apology(self):
+        """A sentence recorded once, for when Edge does not speak: without it Nexus would seem broken."""
+        frames = WebmReader().feed(Path("data/voice_down.webm").read_bytes(), last=True)
+        same = [list(group) for _, group in itertools.groupby(frames, key=lambda frame: frame[0])]
+        return [join_frames(group[i : i + 3]) for group in same for i in range(0, len(group), 3)]
+
     async def _speak(self, text, put):
         """Gives put the packets of the speech, as soon as they arrive."""
-        ws = self._idle.pop() if self._idle else await self._connect()
+        self._idle = self._usable()
+        ws = self._idle.pop()[0] if self._idle else await self._connect()
         reader, frames = WebmReader(), []
-        silence = 0 if "Multilingual" in self.voice else EXTRA_SILENCE_FRAMES
+        skip, silence = (0, 0) if "Multilingual" in self.voice else (FIRST_SILENCE_FRAMES, EXTRA_SILENCE_FRAMES)
         await ws.send_str(ssml_headers_plus_data(connect_id(), date_to_string(), mkssml(self._settings, text)))
         async for message in ws:
             last = message.type == aiohttp.WSMsgType.TEXT and "Path:turn.end" in message.data
@@ -117,7 +132,11 @@ class TTSProvider(TTSProviderBase):
                 frames += reader.feed(message.data[2 + int.from_bytes(message.data[:2], "big") :])
             elif last:
                 frames += reader.feed(b"", last=True)
-                self._idle.append(ws)
+                self._idle.append((ws, time.monotonic()))
+            if skip and frames:
+                skipped = min(skip, len(frames))
+                del frames[:skipped]
+                skip -= skipped
             # The last frames wait: they may be the silence at the end, which is not sent
             while (ready := len(frames) - silence) > 0:
                 n = 1

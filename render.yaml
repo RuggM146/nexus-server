@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: xiaozhi-server
+    name: nexus-assistente
     env: docker
     plan: free
     region: frankfurt
@@ -10,6 +10,12 @@ services:
       - key: GEMINI_API_KEY  # risposte
         sync: false
       - key: GROQ_API_KEY  # trascrizione e modello di riserva
+        sync: false
+      - key: TAVILY_API_KEY  # ricerca sul web, facoltativa
+        sync: false
+      - key: GITHUB_TOKEN  # salva le impostazioni del pannello
+        sync: false
+      - key: HEALTHCHECKS_KEY  # avvisi a chi l'ha fatto (core/watch.py), facoltativa
         sync: false
       # Password della Web Console: senza, /api/* risponde solo da localhost
       - key: WEB_ADMIN_TOKEN

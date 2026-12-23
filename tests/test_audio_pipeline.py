@@ -37,7 +37,7 @@ def stubs(monkeypatch):
 
 def _conn():
     return types.SimpleNamespace(mark=lambda step: None, client_abort=False, stop_event=threading.Event(),
-                                 sentence_id="s1", sample_rate=16000)
+                                 sentence_id="s1", reminder_id=None, sample_rate=16000)
 
 
 def test_a_stalled_radio_stops_when_interrupted(stubs):
@@ -87,7 +87,7 @@ def test_sentences_are_synthesized_ahead_and_spoken_in_order(stubs):
 
 
 def test_edge_audio_reaches_the_board_without_being_converted(stubs):
-    from core.providers.tts.edge import EXTRA_SILENCE_FRAMES, TTSProvider, WebmReader, join_frames
+    from core.providers.tts.edge import EXTRA_SILENCE_FRAMES, FIRST_SILENCE_FRAMES, TTSProvider, WebmReader, join_frames
     from core.utils.audioRateController import packet_ms
 
     hybrid, celt = b"\x68" + b"a" * 119, b"\xd8" + b"b" * 299  # the two kinds of 20 ms frame Edge sends
@@ -131,8 +131,8 @@ def test_edge_audio_reaches_the_board_without_being_converted(stubs):
 
         async def __aiter__(self):
             header = b"\x00\x02ab"
-            for i in range(self.frames):
-                frame = celt if i < 9 else hybrid
+            for i in range(-FIRST_SILENCE_FRAMES, self.frames):
+                frame = celt if 0 <= i < 9 else hybrid
                 yield types.SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=header + block(0xA3, frame))
             if self.ends:
                 yield types.SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="Path:turn.end")
@@ -148,6 +148,86 @@ def test_edge_audio_reaches_the_board_without_being_converted(stubs):
         queued.append(tts.tts_audio_queue.get_nowait()[1:3])
     assert queued == [(None, "Buongiorno")] + [(packet, None)] * 3
     tts.conn.loop.call_soon_threadsafe(tts.conn.loop.stop)
+
+
+def test_edge_connections_unused_for_long_are_not_tried(stubs):
+    from core.providers.tts.edge import IDLE_S, TTSProvider
+
+    tts, now = TTSProvider({"voice": "it-IT-DiegoNeural"}), time.monotonic()
+    fresh, old, shut = (types.SimpleNamespace(closed=closed) for closed in (False, False, True))
+    tts._idle = [(old, now - IDLE_S - 1), (shut, now), (fresh, now)]  # the old one looks open: Edge has left it
+    assert tts._usable() == [(fresh, now)]
+
+
+@pytest.fixture
+def watch(monkeypatch):
+    from core import watch
+
+    monkeypatch.setattr(watch, "_failures", {})
+    monkeypatch.setattr(watch, "unread", {})
+    monkeypatch.setattr(watch, "_known", {})
+    return watch
+
+
+@pytest.mark.parametrize("sentences, reminder, heard, failures", [
+    (["Prima.", "Seconda."], None, ["La voce non funziona", b"sorry"], 1),  # nothing could be spoken: the recorded sentence
+    (["Bene.", "Seconda."], None, ["Bene.", b"ok"], 0),                     # part of it was heard: no apology in the middle
+    (["Prima."], "s1", [], 1),  # a reminder: with any voice the board would take it as said, and not try again
+    (["**"], None, [], None),   # nothing to say is not a failure
+])
+def test_when_the_voice_service_fails_nexus_says_so(stubs, watch, sentences, reminder, heard, failures):
+    from core.providers.tts.base import TTSProviderBase
+    from core.providers.tts.dto.dto import ContentType, SentenceType, TTSMessageDTO
+
+    class Voice(TTSProviderBase):
+        _get_segment_text = lambda self: self.tts_text_buff.pop(0) if self.tts_text_buff else None
+        _speak_the_rest = lambda self: None
+        apology = lambda self: [b"sorry"]
+
+        def _make_audio(self, text, put):
+            if text != "Bene.":
+                raise ConnectionError
+            put(b"ok")
+
+    tts = Voice()
+    tts.conn = _conn()
+    tts.conn.reminder_id = reminder
+    for kind, text in ((SentenceType.FIRST, None), *((SentenceType.MIDDLE, s) for s in sentences), (SentenceType.LAST, None)):
+        tts.tts_text_queue.put(TTSMessageDTO(sentence_id="s1", sentence_type=kind, content_detail=text,
+                                             content_type=ContentType.TEXT if text else ContentType.ACTION))
+    threading.Thread(target=tts.tts_text_priority_thread, daemon=True).start()
+    got = []
+    while not got or got[-1][0] != SentenceType.LAST:
+        got.append(tts.tts_audio_queue.get(timeout=5))
+    tts.conn.stop_event.set()
+    assert [text or audio for kind, audio, text, _ in got[:-1]] == heard
+    assert watch._failures.get("voice") == failures
+
+
+def test_the_apology_comes_before_the_board_gives_up(stubs):
+    from core.providers.tts import base
+
+    class Voice(base.TTSProviderBase):
+        _get_segment_text = None
+
+        def _make_audio(self, text, put):
+            put(b"ok")
+
+    tts, spoken = Voice(), []
+    tts.conn, tts._mute, tts._started = _conn(), True, time.monotonic() - base.SYNTH_MAX_S - 1
+    tts._synthesize("Quarta frase.", spoken.append, "s1")  # the first three have waited 20 s each for nothing
+    assert not spoken
+    tts._speaking = object()  # but if something was heard the answer goes on
+    tts._synthesize("Quarta frase.", spoken.append, "s1")
+    assert spoken == [b"ok"]
+
+
+def test_the_recorded_apology_can_be_played(stubs, monkeypatch):
+    from core.providers.tts.edge import TTSProvider
+    from core.utils.audioRateController import packet_ms
+
+    monkeypatch.chdir(Path(__file__).parent.parent)
+    assert 4000 < sum(map(packet_ms, TTSProvider({"voice": "it-IT-DiegoNeural"}).apology())) < 8000
 
 
 def test_sentences_end_at_a_full_stop_but_not_inside_numbers(stubs):
@@ -240,6 +320,46 @@ def test_a_model_that_hangs_is_asked_again_when_the_backup_refuses(stubs, monkey
         with pytest.raises(RuntimeError, match="timed out"):
             llm._create({"model": "m", "messages": []})
     assert len(asked) == 2 and len(backup) == 1
+
+
+@pytest.fixture
+def no_model_gone(monkeypatch):
+    from core import models
+
+    monkeypatch.setattr(models, "_gone", {})
+    monkeypatch.setattr(models, "_locked", set())
+    return models
+
+
+@pytest.mark.parametrize("status, text, asked", [
+    (404, "models/a is no longer available", ["a", "b", "b"]),
+    (429, "Quota exceeded, limit: 0, model: a", ["a", "b", "b"]),     # not on the free plan
+    (400, "The model `a` has been decommissioned", ["a", "b", "b"]),  # Groq
+    (429, "Rate limit reached: Limit 100, Used 100", ["a", "a"]),     # only for today: the backup's turn
+    (503, "overloaded", ["a", "a"]),
+])
+def test_a_model_switched_off_gives_way_to_the_next(stubs, no_model_gone, status, text, asked):
+    from core.providers.llm.openai import openai as provider
+
+    requests = []
+
+    def client(**params):
+        requests.append(params)
+        if params["model"] == "a":
+            raise no_model_gone.Refused(status, text)
+        return [params["model"]]
+
+    llm = object.__new__(provider.LLMProvider)
+    llm.base_url, llm.client, llm.backup, llm.next_models = "https://generativelanguage.googleapis.com/", client, {}, ["b"]
+    for _ in range(2):  # the second question goes straight to the one that works
+        if "b" in asked:
+            assert llm._create({"model": "a", "messages": [], "temperature": 0.7}) == ["b"]
+        else:
+            with pytest.raises(RuntimeError):
+                llm._create({"model": "a", "messages": [], "temperature": 0.7})
+    assert [r["model"] for r in requests] == asked
+    assert all(("temperature" in r) == (r["model"] == "a") for r in requests)
+    assert no_model_gone.missing() == (["a"] if "b" in asked else [])
 
 
 def test_the_model_answers_over_one_connection(stubs, monkeypatch):
@@ -387,6 +507,130 @@ def test_out_of_quota_another_model_listens(stubs, monkeypatch, working, offline
                                 "chat_backup": {"url": "g", "api_key": "k", "model_name": "gemini", "prompt": "p"}})
     text = asyncio.run(asr.speech_to_text(b"RIFF"))
     assert text == ("Che ore sono?" if working else None) and asked == models
+
+
+def test_listening_models_switched_off(stubs, no_model_gone, monkeypatch):
+    from core.providers.asr import openai as provider
+
+    asked = []
+
+    def post(url, data=None, json=None, **_):
+        model = (data or json)["model"]
+        asked.append(model)
+        answer = {"choices": [{"message": {"content": "Ciao"}}]}
+        return types.SimpleNamespace(status_code=200 if model == "new" else 404, text="gone", headers={},
+                                     json=lambda: answer, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(provider.CLIENT, "post", post)
+    asr = provider.ASRProvider({"api_key": "k", "base_url": "u", "model_name": "whisper", "chat_backup": {
+        "url": "g", "api_key": "k", "model_name": "old", "next_models": ["new"], "prompt": "p"}})
+    assert [asyncio.run(asr.speech_to_text(b"RIFF")) for _ in range(2)] == ["Ciao", "Ciao"]
+    assert asked == ["whisper", "old", "new", "whisper", "new"]
+
+
+def test_a_model_is_missing_until_it_answers(no_model_gone, monkeypatch):
+    models = no_model_gone
+    assert models.gone("a", 404, "") and not models.gone("b", 401, "") and not models.gone("gemini-c", 400, "API key expired.")
+    assert not models.gone("d", 400, "bad request") and not models.gone("e", 429, "Rate limit reached")
+    assert models.order(["a", "b"]) == ["b", "a"] and sorted(models.locked()) == ["Google", "Groq"]
+    later = time.time() + models.AGAIN_S + 1
+    monkeypatch.setattr(models.time, "time", lambda: later)
+    # Asked again, but for the maker still missing: or it would seem solved every night
+    assert models.order(["a", "b"]) == ["a", "b"] and models.missing() == ["a"]
+    models.answered("a")  # the key is the same for all the models of a service
+    assert models.missing() == [] and models.locked() == ["Google"]
+
+
+def test_the_end_of_a_model_is_announced(no_model_gone, watch, monkeypatch):
+    from datetime import date, timedelta
+
+    google = """<tr>\n<th>\n\nModel\n\n</th>\n</tr>
+<tr>\n<td>\n\n`gemini-x-lite`\n\n</td>\n<td>\n\nMay 7, 2026\n\n</td>\n<td>\n\nMay 7, 2027\n\n</td>\n<td>\n\n`gemini-y`\n\n</td>\n</tr>
+<tr>\n<td>\n\n`gemini-y`\n\n</td>\n<td>\n\nJuly 21, 2026\n\n</td>\n<td>\n\nNo shutdown date announced\n\n</td>\n<td></td>\n</tr>"""
+    groq = "| Deprecated Model | Shutdown Date | New |\n| --- | --- | --- |\n| whisper-old | 08/16/26 | whisper-new |\n"
+    assert watch.end_dates(google) == {"gemini-x-lite": date(2027, 5, 7)}
+    assert watch.end_dates(groq) == {"whisper-old": date(2026, 8, 16)} and watch.end_dates("<html>moved") == {}
+
+    async def page(url):
+        if "groq" in url:
+            raise OSError
+        return google.replace("May 7, 2027", f"{date.today() + timedelta(days=ends):%B %d, %Y}")
+
+    async def days():
+        return left
+
+    config = {"selected_module": {"LLM": "L"}, "LLM": {"L": {"model_name": "gemini-x-lite", "base_url": "https://googleapis.com", "next_models": ["m"]}}}
+    monkeypatch.setattr(watch, "_page", page)
+    monkeypatch.setattr(watch.console_settings, "token_days_left", days)
+    found = {}
+    # The page of Groq is a problem from the third time it cannot be read
+    for left, ends, wrong in ((None, 61, set()), (300, 60, {"modelli-in-scadenza"}), (20, 61, {"pagine-dei-modelli", "chiavi"}),
+                              (0, -3, {"modelli-in-scadenza", "pagine-dei-modelli", "chiavi"})):
+        found = asyncio.run(watch.look(config))
+        assert {check for check, text in found.items() if text} == {f"nexus-{check}" for check in wrong}
+    assert "scaduto" in found["nexus-chiavi"][0] and "gemini-x-lite" in found["nexus-modelli-in-scadenza"][0]
+    ends, page_text = 60, google  # one page not read, one silence of GitHub: the problems are still there
+    google = ""
+
+    async def silent():
+        raise OSError
+
+    monkeypatch.setattr(watch.console_settings, "token_days_left", silent)
+    again = asyncio.run(watch.look(config))
+    assert again["nexus-chiavi"] == found["nexus-chiavi"] and again["nexus-modelli-in-scadenza"] == found["nexus-modelli-in-scadenza"]
+    monkeypatch.setattr(watch.console_settings, "token_days_left", days)
+    google = page_text
+    no_model_gone.gone("m", 404, ""), no_model_gone.gone("only-tried", 404, "")
+    for times, wrong in ((2, []), (1, [watch.SAY["voice"]])):  # not at the first failure
+        for _ in range(times):
+            watch.tell("voice", works=False)
+        found = asyncio.run(watch.look(config))
+        assert found["nexus-non-funziona"] == wrong and " m " in found["nexus-modelli-spenti"][0]
+        assert len(found["nexus-modelli-spenti"]) == 1
+    watch.tell("voice", works=True)
+    assert asyncio.run(watch.look(config))["nexus-non-funziona"] == []
+
+    sent = {}
+
+    class Session:
+        def __init__(self, **_): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): pass
+
+        def post(self, url, data):
+            sent[url] = data.decode()
+            answer = Session()
+            answer.status = 201 if "create=1" in url else 404  # a check that has never been needed
+            return answer
+
+    monkeypatch.setattr(watch.aiohttp, "ClientSession", Session)
+    asyncio.run(watch.signal("KEY", config))
+    assert sent["https://hc-ping.com/KEY/nexus-acceso?create=1"] == ""
+    assert " m " in sent["https://hc-ping.com/KEY/nexus-modelli-spenti/fail?create=1"]
+    assert sent["https://hc-ping.com/KEY/nexus-non-funziona"] == "" and len(sent) == 6
+
+
+def test_the_board_says_its_own_confirmation(stubs):
+    from core.providers.tools.device_mcp import mcp_executor
+    from plugins_func.register import Action
+
+    said = []
+
+    async def ready():
+        return True
+
+    async def call(conn, client, name, args):
+        conn.sentence_id = "s2"  # interrupted meanwhile: it must not be spoken in the next answer
+        return '{"action": "RECORD", "response": "Volume a 55."}'
+
+    conn = _conn()
+    conn.mcp_client = types.SimpleNamespace(is_ready=ready)
+    conn.tts = types.SimpleNamespace(tts_one_sentence=lambda *a, **k: said.append((k["content_detail"], k["sentence_id"])))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(mcp_executor, "call_mcp_tool", call)
+        result = asyncio.run(mcp_executor.DeviceMCPExecutor(conn).execute(conn, "self_audio_speaker_set_volume", {"change": 10}))
+    assert said == [("Volume a 55.", "s1")]
+    assert (result.action, result.result, result.response) == (Action.RECORD, "Volume a 55.", "Volume a 55.")
 
 
 # ---- A whole conversation, from the recognized question to the audio, with a scripted model and voice

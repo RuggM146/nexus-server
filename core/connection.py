@@ -15,6 +15,7 @@ from core.utils.util import (
 )
 from typing import Dict, Any
 from collections import deque
+from core import watch
 from core.utils.modules_initialize import initialize_tts
 from concurrent.futures import ThreadPoolExecutor
 from core.utils.dialogue import Message, Dialogue
@@ -97,6 +98,7 @@ class ConnectionHandler:
 
         # tts相关变量
         self.sentence_id = None
+        self.reminder_id = None  # the answer that is only a reminder of the board
         self.question_time, self.marks = time.monotonic(), {}
 
         self.func_handler = None
@@ -278,7 +280,9 @@ class ConnectionHandler:
         self._queue_action(sentence_id, SentenceType.FIRST)
         try:
             self._answer(query, 0, sentence_id)
+            watch.tell("answers", works=True)
         except Exception as e:
+            watch.tell("answers", works=False)
             self.logger.bind(tag=TAG).error(f"LLM 处理出错: {e!r}")
             self.tts.tts_one_sentence(
                 self, ContentType.TEXT, content_detail=get_system_error_response(self.config), sentence_id=sentence_id)

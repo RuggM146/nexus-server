@@ -1,8 +1,10 @@
 import json
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import partial
 
 from config.logger import setup_logging
+from core import models
 from core.http_client import CLIENT
 from core.providers.llm.base import LLMProviderBase
 
@@ -39,10 +41,33 @@ def ask(base_url, api_key, timeout, **params):
         headers={"Authorization": f"Bearer {api_key}"}), stream=True)
     if response.status_code != 200:
         try:
-            raise RuntimeError(f"{response.status_code} {response.read().decode(errors='replace')[:500]}")
+            raise models.Refused(response.status_code, response.read().decode(errors="replace")[:500])
         finally:
             response.close()
     return Stream(response)
+
+
+def ask_first(client, names, params):
+    """The first of the models that still exists."""
+    for name in models.order(names):
+        try:
+            # The newer ones choose the temperature by themselves, and may refuse the question with one
+            stream = client(**{k: v for k, v in params.items() if name == names[0] or k != "temperature"} | {"model": name})
+            models.answered(name)
+            return stream
+        except models.Refused as e:
+            if not models.gone(name, e.status, str(e)):
+                raise
+            refusal = e
+    raise refusal
+
+
+def _late(number, started, call):
+    """The end of a request nobody waited for: it tells whether the wait for the backup is the right one."""
+    error = call.exception()
+    logger.bind(tag=TAG).info(f"Request {number}, not used: {error or 'answered'} after {time.monotonic() - started:.1f} s")
+    if not error:
+        call.result().close()
 
 
 def _plain_tool_calls(messages):
@@ -65,9 +90,12 @@ def _signed_tool_calls(messages):
 
 
 class LLMProvider(LLMProviderBase):
+    next_models = ()
+
     def __init__(self, config):
         self.model_name, self.base_url = config["model_name"], config["base_url"]
         self.options = {key: config[key] for key in ("max_tokens", "temperature") if config.get(key) is not None}
+        self.next_models = config.get("next_models") or ()
         timeout = config.get("timeout", 300)
         self.client = partial(ask, self.base_url, config.get("api_key"), timeout)
         self.backup = config.get("backup") or {}
@@ -80,12 +108,12 @@ class LLMProvider(LLMProviderBase):
         params = request_params
         if "googleapis.com" in self.base_url:
             params = {**params, "messages": _signed_tool_calls(params["messages"])}
-        main, others = partial(self.client, **params), []
+        main, others = partial(ask_first, self.client, [params["model"], *self.next_models], params), []
         if self.backup.get("api_key"):
-            others = [partial(self.backup_client, **{
-                **request_params, **self.backup.get("params", {}), "model": self.backup["model_name"],
+            others = [partial(ask_first, self.backup_client, [self.backup["model_name"], *self.backup.get("next_models", ())], {
+                **request_params, **self.backup.get("params", {}),
                 "messages": _plain_tool_calls(request_params["messages"])}), main]
-        calls = [CALLS.submit(main)]
+        calls, started = [CALLS.submit(main)], [time.monotonic()]
         pending = set(calls)
         while pending:
             done, pending = wait(pending, BACKUP_AFTER if others else None, FIRST_COMPLETED)
@@ -95,12 +123,13 @@ class LLMProvider(LLMProviderBase):
                     continue
                 if call is not calls[0]:
                     logger.bind(tag=TAG).info(f"Answer from request {calls.index(call) + 1} (2 = {self.backup['model_name']})")
-                for other in calls:
-                    if other is not call:
-                        other.add_done_callback(lambda late: late.exception() or late.result().close())
+                for number, other in enumerate(calls, 1):
+                    if other is not call and not (other.done() and other.exception()):  # a failure is already in the log
+                        other.add_done_callback(partial(_late, number, started[number - 1]))
                 return call.result()
             if others:
                 calls.append(CALLS.submit(others.pop(0)))
+                started.append(time.monotonic())
                 pending.add(calls[-1])
         raise calls[0].exception()
 

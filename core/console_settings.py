@@ -13,6 +13,7 @@ is public.
 
 import asyncio
 import base64
+import datetime
 import os
 import re
 import time
@@ -206,6 +207,10 @@ def device_settings_for(config: dict, device_id) -> dict:
     if pending_wifi.get("device_id") == device_id and "password" in pending_wifi:
         nexus["wifi"] = {"ssid": pending_wifi["ssid"], "password": pending_wifi.pop("password")}
         pending_wifi["delivered_at"] = time.strftime("%H:%M")
+    # The server has moved: the old service sends the board to the new one, which it tries before believing it
+    home, here = (config.get("server") or {}).get("home"), os.environ.get("RENDER_EXTERNAL_URL")
+    if home and here and here != home:
+        nexus["server"] = f"{home}/xiaozhi/ota/"
     return nexus
 
 
@@ -248,6 +253,18 @@ async def fetch_settings(signed=True):
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         f.write(text)
     fetch_failed, settings_read = False, True
+
+
+async def token_days_left() -> int | None:
+    """Days before GitHub's token ends, 0 when it has; None without a token or without an end."""
+    if not (github := _github(timeout=10)):
+        return None
+    url, branch, session = github
+    async with session, session.get(url, params={"ref": branch}) as res:
+        if res.status == 401:
+            return 0
+        ends = res.headers.get("GitHub-Authentication-Token-Expiration")
+    return ends and max((datetime.date.fromisoformat(ends[:10]) - datetime.date.today()).days, 0)
 
 
 async def fetch_until_read(config: dict):

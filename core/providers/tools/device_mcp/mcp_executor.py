@@ -5,6 +5,7 @@ from typing import Dict, Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from ..base import ToolType, ToolDefinition, ToolExecutor
+from core.providers.tts.dto.dto import ContentType
 from plugins_func.register import Action, ActionResponse
 from .mcp_handler import call_mcp_tool
 
@@ -37,6 +38,7 @@ class DeviceMCPExecutor(ToolExecutor):
 
             args_str = json.dumps(arguments) if arguments else "{}"
 
+            sentence_id = conn.sentence_id  # an interruption during the call changes it
             # 调用设备端MCP工具
             result = await call_mcp_tool(conn, conn.mcp_client, tool_name, args_str)
 
@@ -47,16 +49,15 @@ class DeviceMCPExecutor(ToolExecutor):
                 except Exception as e:
                     pass
 
-            # 视觉大模型不经过二次LLM处理
+            # The board has the words ready ("Volume a 55."): they are said at once, without the model
             if (
                 resultJson is not None
                 and isinstance(resultJson, dict)
-                and "action" in resultJson
+                and resultJson.get("action") == "RECORD"
             ):
-                return ActionResponse(
-                    action=Action[resultJson["action"]],
-                    response=resultJson.get("response", ""),
-                )
+                said = resultJson.get("response", "")
+                conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=said, sentence_id=sentence_id)
+                return ActionResponse(Action.RECORD, said, said)
 
             return ActionResponse(action=Action.REQLLM, result=str(result))
 

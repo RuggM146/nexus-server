@@ -80,7 +80,7 @@ async def _say_reminder(conn: "ConnectionHandler", text: str):
     from core.handle.intentHandler import speak_txt
     from core.handle.sendAudioHandle import send_tts_message
 
-    sentence_id = conn.sentence_id = uuid.uuid4().hex
+    sentence_id = conn.sentence_id = conn.reminder_id = uuid.uuid4().hex
     conn.client_abort = False
     for _ in range(100):  # 10 s: the board has just connected, its voice may not be ready yet
         if conn.tts:

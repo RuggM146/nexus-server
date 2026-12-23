@@ -1,7 +1,8 @@
 server:
-  websocket: wss://xiaozhi-server-icnq.onrender.com/xiaozhi/v1/
+  # Su Render questi due indirizzi li dà il servizio stesso (RENDER_EXTERNAL_URL, app.py)
+  websocket: wss://nexus-assistente-16fn.onrender.com/xiaozhi/v1/
   # Indirizzo pubblico: la scheda scarica da qui gli aggiornamenti in data/bin (esp32-s3-audio-board_<versione>.bin)
-  vision_explain: https://xiaozhi-server-icnq.onrender.com/mcp/vision/explain
+  vision_explain: https://nexus-assistente-16fn.onrender.com/mcp/vision/explain
 
 # Frasi che chiudono subito la conversazione: confrontate senza spazi, punteggiatura e maiuscole
 exit_commands:
@@ -74,6 +75,7 @@ ASR:
     chat_backup:
       url: https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
       model_name: gemini-3.1-flash-lite
+      next_models: [gemini-3.5-flash-lite, gemini-flash-lite-latest]
       api_key: ""  # GEMINI_API_KEY
       prompt: "Trascrivi parola per parola quello che dice la persona, in italiano. Rispondi solo con la trascrizione, senza commenti. Se non si sentono parole, rispondi con una riga vuota."
 
@@ -82,10 +84,13 @@ LLM:
     type: openai  # endpoint di Gemini compatibile con OpenAI
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
     model_name: gemini-3.1-flash-lite  # inizia a rispondere in 0,5-0,8 s; "latest" (3.5) sul piano gratuito in 1-5 s
+    # Se Google spegne il modello rispondono questi, in ordine (core/models.py); l'ultimo nome lo tiene aggiornato Google
+    next_models: [gemini-3.5-flash-lite, gemini-flash-lite-latest]
     api_key: ""  # da variabile d'ambiente GEMINI_API_KEY
     backup:  # risponde lui se Gemini non ha iniziato entro 1,6 s o dà errore
       base_url: https://api.groq.com/openai/v1
       model_name: openai/gpt-oss-120b
+      next_models: [openai/gpt-oss-20b]
       api_key: ""  # da variabile d'ambiente GROQ_API_KEY
       params: {reasoning_effort: low, include_reasoning: false}
     temperature: 0.7

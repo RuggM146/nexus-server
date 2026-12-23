@@ -8,6 +8,7 @@ import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
+from core import watch
 from core.utils import textUtils
 from abc import ABC, abstractmethod
 from config.logger import setup_logging
@@ -33,6 +34,8 @@ class TTSProviderBase(ABC):
         self._synth_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="tts-prefetch")
         self._synth_queue = deque()
         self._speaking = None  # the one whose text has been announced
+        self._mute = False  # a sentence of this answer has failed
+        self._started = None  # when its first sentence was ready
         self.tts_audio_first_sentence = True
         self.tts_text_buff = []
         self.processed_chars = 0
@@ -42,6 +45,10 @@ class TTSProviderBase(ABC):
 
     def set_voice(self, voice, pitch, rate):
         """Another voice from the next sentence on, for a change of character."""
+
+    def apology(self):
+        """The packets of a recorded sentence, for an answer that could not be spoken at all."""
+        return []
 
     def prepare(self):
         """Called as soon as a question arrives: time to open the connection for its answer."""
@@ -109,6 +116,7 @@ class TTSProviderBase(ABC):
                 if message.sentence_type == SentenceType.FIRST:
                     self.current_sentence_id = message.sentence_id
                     self._synth_queue.clear()
+                    self._speaking, self._mute, self._started = None, False, None
                     self.processed_chars = 0
                     self.tts_text_buff = []
                     self.tts_audio_first_sentence = True
@@ -122,6 +130,7 @@ class TTSProviderBase(ABC):
                 elif ContentType.FILE == message.content_type and message.content_file.startswith(("http://", "https://")):
                     self._speak_the_rest()
                     self._emit_ready(wait=True)
+                    self._mute = False  # something is heard anyway
                     self._tell_music(True)
                     try:
                         rate = self.conn.sample_rate  # the voice arrives as Opus already, this does not
@@ -132,6 +141,15 @@ class TTSProviderBase(ABC):
                 if message.sentence_type == SentenceType.LAST:
                     self._speak_the_rest()
                     self._emit_ready(wait=True)
+                    if self._speaking:
+                        watch.tell("voice", works=True)
+                    elif self._mute and not self.conn.stop_event.is_set():
+                        watch.tell("voice", works=False)
+                        # Not for a reminder: any voice counts as said, and the board would not try again
+                        if message.sentence_id != self.conn.reminder_id:
+                            self.tts_audio_queue.put((SentenceType.FIRST, None, "La voce non funziona", message.sentence_id))
+                            for packet in self.apology():
+                                self.handle_opus(packet)
                     self.tts_audio_queue.put(
                         (message.sentence_type, [], message.content_detail, message.sentence_id)
                     )
@@ -178,17 +196,27 @@ class TTSProviderBase(ABC):
         """Starts synthesizing a sentence at once, while the earlier ones are still being
         spoken: one at a time, each sentence waited 1-2 s for the previous one's synthesis."""
         self.conn.mark("sentence")
+        self._started = self._started or time.monotonic()
         pieces = queue.SimpleQueue()  # of its audio, as they arrive
         self._synth_queue.append((text, self._synth_pool.submit(
             self._synthesize, text, pieces.put, getattr(self, "current_sentence_id", None)), pieces))
 
     def _synthesize(self, original_text, put, sentence_id=None):
         text = MarkdownCleaner.clean_markdown(original_text)
+        if not text.strip():
+            return
+
+        def interrupted():
+            return sentence_id and (self.conn.client_abort or sentence_id != self.conn.sentence_id)
+
         done = 0  # pieces already given: a second attempt starts after them
         started = time.monotonic()
+        # The earlier sentences have waited in vain: the board gives up after 30 s of silence, before the apology
+        if self._mute and not self._speaking and started - self._started > SYNTH_MAX_S:
+            return
         for attempt in range(5):
-            if sentence_id and (self.conn.client_abort or sentence_id != self.conn.sentence_id):
-                return  # interrupted: the next answer needs this thread
+            if interrupted():
+                return  # the next answer needs this thread
             if time.monotonic() - started > SYNTH_MAX_S:
                 break
             made = 0
@@ -208,6 +236,9 @@ class TTSProviderBase(ABC):
                     return
             except Exception as e:
                 logger.bind(tag=TAG).warning(f"语音生成失败{attempt + 1}次: {len(original_text)} characters，错误: {e!r}")
+        if interrupted():
+            return
+        self._mute = True
         logger.bind(tag=TAG).error(f"语音生成失败: {len(original_text)} characters，请检查网络或服务是否正常")
 
     def _emit_ready(self, wait):

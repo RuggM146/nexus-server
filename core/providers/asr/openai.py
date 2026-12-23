@@ -4,7 +4,7 @@ import time
 from config.logger import setup_logging
 from typing import Optional
 from core.providers.asr.base import ASRProviderBase
-from core import quota
+from core import models, quota
 from core.http_client import CLIENT
 
 import httpx
@@ -28,7 +28,7 @@ class ASRProvider(ASRProviderBase):
                 data["language"] = self.language
             start_time = time.time()
             response = None
-            for model in [self.model, *self.backup_models]:
+            for model in models.order([self.model, *self.backup_models]):
                 try:
                     # In a thread: the server's loop goes on sending and receiving audio meanwhile
                     response = await asyncio.to_thread(
@@ -40,7 +40,9 @@ class ASRProvider(ASRProviderBase):
                     break  # the other models are on the same server
                 quota.note(model, response.status_code, response.headers, response.text if response.status_code == 429 else None)
                 if response.status_code == 200:
+                    models.answered(model)
                     break
+                models.gone(model, response.status_code, response.text)
                 logger.bind(tag=TAG).warning(f"{model}: {response.status_code} - {response.text[:300]}")
 
             answered = response is not None and response.status_code == 200
@@ -64,13 +66,18 @@ class ASRProvider(ASRProviderBase):
 
     def _ask_chat_model(self, wav: bytes) -> str:
         """A chat model that also listens, for when the transcription models are out of quota."""
-        response = CLIENT.post(
-            self.chat_backup["url"], timeout=15,
-            headers={"Authorization": f"Bearer {self.chat_backup['api_key']}"},
-            json={"model": self.chat_backup["model_name"], "temperature": 0, "messages": [{"role": "user", "content": [
-                {"type": "text", "text": self.chat_backup["prompt"]},
-                {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}},
-            ]}]},
-        )
+        for model in models.order([self.chat_backup["model_name"], *self.chat_backup.get("next_models", ())]):
+            response = CLIENT.post(
+                self.chat_backup["url"], timeout=15,
+                headers={"Authorization": f"Bearer {self.chat_backup['api_key']}"},
+                json={"model": model, **({"temperature": 0} if model == self.chat_backup["model_name"] else {}),
+                      "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": self.chat_backup["prompt"]},
+                    {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}},
+                ]}]},
+            )
+            if not models.gone(model, response.status_code, response.text):
+                break
         response.raise_for_status()
+        models.answered(model)
         return (response.json()["choices"][0]["message"].get("content") or "").strip()

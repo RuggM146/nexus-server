@@ -5,6 +5,7 @@ import signal
 import asyncio
 from config.config_loader import load_config
 from config.logger import setup_logging
+from core import watch
 from core.console_settings import fetch_settings, fetch_until_read
 
 TAG = __name__
@@ -47,8 +48,12 @@ async def main():
     env_port = os.environ.get("PORT")
     if env_port:
         config["server"]["port"] = int(env_port)
+    if address := os.environ.get("RENDER_EXTERNAL_URL"):  # each service of Render says its own
+        config["server"]["websocket"] = address.replace("http", "ws", 1) + "/xiaozhi/v1/"
+        config["server"]["vision_explain"] = address + "/mcp/vision/explain"
 
     settings_task = asyncio.create_task(fetch_until_read(config))  # over at once when GitHub answered
+    watch_task = asyncio.create_task(watch.run(config))
 
     # 启动 Unified Web Manager & WebSocket Server
     from core.unified_server import UnifiedServer
@@ -72,6 +77,7 @@ async def main():
         print("任务被取消，清理资源中...")
     finally:
         settings_task.cancel()
+        watch_task.cancel()
         print("服务器已关闭，程序退出。")
 
 
