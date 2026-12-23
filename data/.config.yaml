@@ -13,6 +13,12 @@ exit_commands:
   - "stop"
   - "spegniti"
   - "fermati"
+  - "smettila"
+  - "smetti"
+  - "zitto"
+  - "staizitto"
+  - "silenzio"
+  - "faisilenzio"
 # Wake word della scheda, modificabile dal pannello: parole inglesi; soglia 5-50, più bassa = più sensibile
 nexus_device:
   wake_word: "hey nexus"

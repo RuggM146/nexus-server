@@ -1,4 +1,5 @@
 import json
+import re
 import uuid
 import asyncio
 from typing import TYPE_CHECKING
@@ -31,7 +32,7 @@ async def handle_user_intent(conn: "ConnectionHandler", text):
 
     # 检查是否有明确的退出命令
     _, filtered_text = remove_punctuation_and_length(text)
-    if await check_direct_exit(conn, filtered_text):
+    if await check_direct_exit(conn, text):
         return True
 
     # 检查是否是唤醒词
@@ -53,16 +54,27 @@ async def handle_user_intent(conn: "ConnectionHandler", text):
 
 async def check_direct_exit(conn: "ConnectionHandler", text):
     """检查是否有明确的退出命令"""
-    _, text = remove_punctuation_and_length(text)
-    cmd_exit = conn.cmd_exit
-    for cmd in cmd_exit:
-        if text.lower() == cmd.lower():  # ASR capitalises: "Basta." must match "basta"
-            conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
-            await send_stt_message(conn, text)
-            await handleAbortMessage(conn)  # its "stop": closed while it "speaks", the board reports a missing server
-            await conn.close()
-            return True
-    return False
+    if not is_exit(text, conn.cmd_exit):
+        return False
+    conn.logger.bind(tag=TAG).info("识别到明确的退出命令")
+    await send_stt_message(conn, text)
+    await handleAbortMessage(conn)  # its "stop": closed while it "speaks", the board reports a missing server
+    await conn.close()
+    return True
+
+
+def is_exit(text, commands):
+    """"Basta.", "Ehi Nexus, basta, grazie", but not "Basta, metti la radio"; "smettila" always."""
+    said = []
+    for clause in re.split(r"[.,;:!?…]+", text.lower()):
+        words = clause.split()
+        while words and words[0] in ("ehi", "hey", "oh", "no", "ok", "dai", "nexus", "e"):
+            words.pop(0)
+        if words:
+            said.append("".join(words))
+    return "smettila" in said or "staizitto" in said or (
+        any(clause in commands for clause in said)
+        and all(clause in commands or clause in ("grazie", "ciao") for clause in said))
 
 
 async def analyze_intent_with_llm(conn: "ConnectionHandler", text):

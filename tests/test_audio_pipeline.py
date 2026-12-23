@@ -508,6 +508,25 @@ def test_a_spoken_exit_ends_the_answer_before_it_closes(conversation, words):
     assert [m if isinstance(m, str) else m.get("state", m["type"]) for m in received] == ["stt", "start", "stop", "closed"]
 
 
+@pytest.mark.parametrize("words, ends", [
+    ("Ehi, basta! Non è possibile che dica sempre queste cose. Smettila", True), ("Nexus, basta, grazie.", True),
+    ("Stai zitto!", True), ("Basta, metti la radio", False), ("Quanto sale basta nella pasta?", False),
+    ("Basta sale?", False), ("Grazie, ciao", False), ("", False)])
+def test_what_ends_a_conversation_at_once(stubs, words, ends):
+    from core.handle.intentHandler import is_exit
+    settings = Path(__file__).parent.parent / "data" / ".config.yaml"
+    assert is_exit(words, yaml.safe_load(settings.read_text(encoding="utf-8"))["exit_commands"]) is ends
+
+
+@pytest.mark.parametrize("words, noise", [
+    ("Grazie.", True), (" Grazie a tutti!", True), ("Grazie per la visione.", True),
+    ("Sottotitoli creati dalla comunità Amara.org", True), ("No, grazie", False), ("Sì, grazie.", False),
+    ("Grazie, che ore sono?", False), ("Come si dice grazie in greco?", False)])
+def test_what_whisper_hears_in_a_silent_room_is_no_question(stubs, words, noise):
+    from core.providers.asr.base import NOISE
+    assert bool(NOISE.fullmatch(words)) is noise
+
+
 class _KeptLog(_Logger):
     """What reaches the log at its normal level."""
 

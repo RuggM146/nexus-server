@@ -5,6 +5,7 @@ import uuid
 import json
 import time
 import queue
+import re
 import shutil
 import asyncio
 import tempfile
@@ -29,6 +30,10 @@ if TYPE_CHECKING:
 
 TAG = __name__
 logger = setup_logging()
+
+# What Whisper writes when there are no words, only the noise of the room. Answered, a "Grazie" nobody
+# said went on for ever: after each question the board listens again.
+NOISE = re.compile(r"\W*(grazie( mille| a tutti| per (la visione|l'attenzione|aver guardato).*)?|sottotitoli .*)\W*", re.I)
 
 EARLY_PAUSE_MS = 400  # half of the pauses this long are the end of the sentence
 
@@ -143,6 +148,8 @@ class ASRProviderBase(ABC):
                 raw_text, _ = asr_result
             failed = raw_text is None
             raw_text = raw_text or ""
+            if isinstance(raw_text, str) and NOISE.fullmatch(raw_text):
+                raw_text = ""
 
             if isinstance(voiceprint_result, Exception):
                 logger.bind(tag=TAG).error(f"声纹识别失败: {voiceprint_result}")
