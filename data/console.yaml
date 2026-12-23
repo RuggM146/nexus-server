@@ -30,4 +30,4 @@ plugins:
 nexus_board:
   id: 90:70:69:eb:12:60
   key_sha256: 9f6a2123aca0a9ae8de9608157931260e3f6d028c55d1d586e4062090b62f544
-  enrolled_at: 2026-12-23 09:34
+  enrolled_at: 2026-12-23 10:30
