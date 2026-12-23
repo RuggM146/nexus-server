@@ -102,6 +102,7 @@ class ConnectionHandler:
         self.func_handler = None
 
         self.cmd_exit = self.config["exit_commands"]
+        self.called = False  # by the wake word, and nothing said since
 
         # 是否在聊天结束后关闭连接
         self.close_after_chat = False

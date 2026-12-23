@@ -29,7 +29,9 @@ async def handle_user_intent(conn: "ConnectionHandler", text):
 
 async def check_direct_exit(conn: "ConnectionHandler", text):
     """检查是否有明确的退出命令"""
-    if not is_exit(text, conn.cmd_exit):
+    called, conn.called = conn.called, False
+    # "Basta!" alone is at times written "Pasta": right after the wake word it is no answer to a question
+    if not is_exit(text, conn.cmd_exit + ["pasta"] if called else conn.cmd_exit):
         return False
     conn.logger.bind(tag=TAG).info("识别到明确的退出命令")
     await send_stt_message(conn, text)

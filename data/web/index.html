@@ -536,6 +536,15 @@
                                 <p class="hint ends"><span>Muto</span><output id="volume-now"></output><span>Massimo</span></p>
                             </div>
                             <label class="switch"><input type="checkbox" role="switch" id="led-music">Luci a tempo di musica</label>
+                            <div id="led-show-field" hidden>
+                                <label for="led-show">Spettacolo di luci</label>
+                                <select id="led-show">
+                                    <option value="character">Colore del personaggio</option>
+                                    <option value="color">Un colore scelto da te</option>
+                                    <option value="rainbow">Arcobaleno che gira</option>
+                                </select>
+                            </div>
+                            <div id="led-color-field" hidden><label for="led-color">Colore delle luci</label><input type="color" id="led-color"></div>
                         </div>
                         <p role="status"></p>
                     </fieldset>
@@ -1285,6 +1294,9 @@
             set('volume', state.volume);
             set('alarm-volume', settings.alarm_volume);
             set('led-music', settings.led_music);
+            set('led-show', settings.led_show);
+            set('led-color', settings.led_color);
+            $('led-show-field').hidden = !settings.led_show;  // a firmware before 3.1.2
             set('interrupt', settings.interrupt);
 
             $('ringing').hidden = !(board?.connected && state.ringing);
@@ -1334,6 +1346,7 @@
             $('sensitivity').setAttribute('aria-valuetext', step);
             $('temperature-now').textContent = Number($('temperature').value).toLocaleString('it');
             $('song-field').hidden = $('alarm-sound').value !== 'song';
+            $('led-color-field').hidden = $('led-show-field').hidden || $('led-show').value !== 'color';
             $('reminder-date').disabled = daysIn('reminder-days') > 0;
             for (const id of ['volume', 'alarm-volume', 'night-volume']) $(`${id}-now`).textContent = $(id).dataset.known ? `${$(id).value}%` : '';
         }
@@ -1365,6 +1378,9 @@
             field.oninput = () => { field.dataset.held = 1; };
             field.onchange = async () => {
                 const mine = ++turn, value = field.type === 'checkbox' ? field.checked : field.type === 'range' ? Number(field.value) : field.value;
+                // An iPhone sends a change for every colour the finger passes over
+                if (field.type === 'color') await new Promise(done => setTimeout(done, 500));
+                if (mine !== turn) return;
                 await order(near(field), path, body(value), done);
                 if (mine !== turn) return;  // changed again meanwhile
                 delete field.dataset.held;
@@ -1375,6 +1391,8 @@
         control('volume', '/api/board/volume', volume => ({ volume }), 'Volume cambiato.');
         control('alarm-volume', '/api/board/settings', alarm_volume => ({ alarm_volume }), 'Salvato.');
         control('led-music', '/api/board/settings', led_music => ({ led_music }), 'Salvato.');
+        control('led-show', '/api/board/settings', led_show => ({ led_show }), 'Salvato.');
+        control('led-color', '/api/board/settings', led_color => ({ led_color }), 'Salvato.');
         control('interrupt', '/api/board/settings', interrupt => ({ interrupt }), 'Salvato.');
         control('shuffle', '/api/music', shuffle => ({ action: 'mode', shuffle }), 'Fatto.');
         control('repeat', '/api/music', repeat => ({ action: 'mode', repeat }), 'Fatto.');

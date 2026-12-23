@@ -33,7 +33,7 @@ MAX_COMMANDS = 20
 MEMORY_BYTES = 200
 REMINDER_BYTES = 160
 LABEL_BYTES = 60  # also a date's name and the song of an alarm
-DOC_BYTES = 7800
+DOC_BYTES = 7850
 DATES_AHEAD = 7  # days, for the prompt
 
 
@@ -279,6 +279,12 @@ def _choice(data, key, name, values, default=None):
     return value
 
 
+def _color(data, key, name):
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(data.get(key))):
+        raise ValueError(f"{name}: valore non valido.")
+    return data[key]
+
+
 def _text(data, key, name, max_bytes, min_bytes=0):
     value = data.get(key, "")
     value = " ".join(value.split()) if isinstance(value, str) else None
@@ -370,6 +376,8 @@ def _settings(data: dict) -> dict:
     checks = {
         "alarm_volume": lambda: _number(data, "alarm_volume", "Volume delle sveglie", 0, 100),
         "led_music": lambda: _choice(data, "led_music", "Luci a tempo di musica", ON_OFF),
+        "led_show": lambda: _choice(data, "led_show", "Spettacolo di luci", ("character", "color", "rainbow")),
+        "led_color": lambda: _color(data, "led_color", "Colore delle luci"),
         "interrupt": lambda: _choice(data, "interrupt", "Interruzione a voce", ON_OFF),
     }
     settings = {key: check() for key, check in checks.items() if key in data}

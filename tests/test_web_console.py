@@ -582,7 +582,7 @@ DOC = {
     "reminders": [{"id": 2, "text": "Chiamare la mamma", "date": "2099-12-24", "h": 18, "m": 0, "days": 0, "on": True}],
     "dates": [{"id": 3, "name": "Compleanno di Anna", "d": 24, "m": 3, "y": 1998}],
     "night": {"on": False, "start": "23:00", "end": "07:00", "volume": 30, "leds": "dim"},
-    "settings": {"alarm_volume": 100, "led_music": True, "interrupt": True},
+    "settings": {"alarm_volume": 100, "led_music": True, "led_show": "color", "led_color": "#00ff88", "interrupt": True},
 }
 
 
@@ -746,6 +746,7 @@ def test_the_newest_poll_wins(board_server, monkeypatch):
     ("/api/memory", {"text": "  "}), ("/api/memory", {"text": "x" * 201}), ("/api/memory", {"id": 1, "text": "x"}),
     ("/api/night", {"start": "24:00"}), ("/api/night", {"on": 1}), ("/api/music", {"action": "balla"}),
     ("/api/music", {"action": "mode"}), ("/api/board/settings", {}), ("/api/board/volume", {"volume": 101}),
+    ("/api/board/settings", {"led_show": "disco"}), ("/api/board/settings", {"led_color": "red"}), ("/api/board/settings", {"led_color": None}),
     ("/api/alarms", {"h": 7, "m": 0, "song": "x" * 61}), ("/api/alarms", {"h": 7, "m": 0, "gradual": 1}),
     ("/api/reminders", {"text": "x", "h": 8, "m": 0}), ("/api/reminders", {"text": "x", "h": 8, "m": 0, "date": "2099-02-30"}),
     ("/api/reminders", {"text": "x", "h": 8, "m": 0, "date": "20990230"}), ("/api/reminders", {"text": "x", "h": 8, "m": 0, "date": "2020-01-01"}),

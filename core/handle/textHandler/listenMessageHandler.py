@@ -53,7 +53,7 @@ class ListenTextMessageHandler(TextMessageHandler):
                 )
 
                 # 识别是否是唤醒词
-                is_wakeup_words = filtered_text in conn.config.get("wakeup_words")
+                is_wakeup_words = conn.called = filtered_text in conn.config.get("wakeup_words")
                 # 是否开启唤醒词回复
                 enable_greeting = conn.config.get("enable_greeting", True)
 

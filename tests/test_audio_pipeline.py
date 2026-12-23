@@ -450,7 +450,7 @@ def conversation(monkeypatch):
                 sentence_id=None, intent_type="function_call",
                 features={"emoji": False},
                 close_after_chat=False,
-                cmd_exit=[], last_activity_time=0, headers={}, question_time=0, marks={},
+                cmd_exit=[], called=False, last_activity_time=0, headers={}, question_time=0, marks={},
                 func_handler=types.SimpleNamespace(get_functions=lambda: [], handle_llm_function_call=call),
             )
             conn.dialogue.put(connection.Message(role="system", content="Sei Nexus.\n<memory>\n</memory>"))
@@ -625,12 +625,35 @@ def test_a_spoken_exit_ends_the_answer_before_it_closes(conversation, words):
 
 @pytest.mark.parametrize("words, ends", [
     ("Ehi, basta! Non è possibile che dica sempre queste cose. Smettila", True), ("Nexus, basta, grazie.", True),
-    ("Stai zitto!", True), ("Basta, metti la radio", False), ("Quanto sale basta nella pasta?", False),
+    ("Stai zitto!", True), ("Pasta.", False), ("Basta, metti la radio", False), ("Quanto sale basta nella pasta?", False),
     ("Basta sale?", False), ("Grazie, ciao", False), ("", False)])
 def test_what_ends_a_conversation_at_once(stubs, words, ends):
     from core.handle.intentHandler import is_exit
     settings = Path(__file__).parent.parent / "data" / ".config.yaml"
     assert is_exit(words, yaml.safe_load(settings.read_text(encoding="utf-8"))["exit_commands"]) is ends
+
+
+@pytest.mark.parametrize("message, words, ends", [
+    ({"type": "listen", "state": "detect", "text": "nexus"}, "Pasta.", True),
+    ({"type": "abort", "reason": "wake_word_detected"}, "Pasta!", True),
+    ({"type": "listen", "state": "detect", "text": "nexus"}, "Come si cuoce la pasta?", False),
+    ({"type": "abort"}, "Pasta.", False)])
+def test_pasta_means_basta_only_right_after_the_wake_word(conversation, message, words, ends):
+    async def scenario(conn):
+        from core.handle.intentHandler import check_direct_exit
+        from core.handle.textHandler.abortMessageHandler import AbortTextMessageHandler
+        from core.handle.textHandler.listenMessageHandler import ListenTextMessageHandler
+
+        async def close():
+            pass
+
+        conn.close, conn.reset_audio_states = close, lambda: None
+        conn.config = {**conn.config, "wakeup_words": ["nexus"], "enable_greeting": False}
+        await (AbortTextMessageHandler if message["type"] == "abort" else ListenTextMessageHandler)().handle(conn, message)
+        assert await check_direct_exit(conn, words) is ends
+        assert not await check_direct_exit(conn, "Pasta.")  # by now it can be the answer to a question
+
+    conversation(_Model(), scenario)
 
 
 @pytest.mark.parametrize("words, noise", [

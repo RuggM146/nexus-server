@@ -13,4 +13,5 @@ class AbortTextMessageHandler(TextMessageHandler):
         return TextMessageType.ABORT
 
     async def handle(self, conn, msg_json: Dict[str, Any]) -> None:
+        conn.called = msg_json.get("reason") == "wake_word_detected"
         await handleAbortMessage(conn)
