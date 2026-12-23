@@ -196,7 +196,7 @@ class Board:
             "connected": self.connected(), "seen_at": self.seen_at, "fw": console_settings.board_state["version"],
             "state": self.state, "settings": self.doc and self.doc["settings"],
             "pairing": {
-                "enrolled": bool(board), "device_id": board.get("id"), "enrolled_at": board.get("enrolled_at"),
+                "enrolled": bool(board), "settings_read": console_settings.settings_read, "device_id": board.get("id"), "enrolled_at": board.get("enrolled_at"),
                 "fingerprint": board.get("key_sha256", "")[:8], "saved": self.saved,
                 "open_s": self.pairing_left(), "refused": self.refused,
             },

@@ -208,7 +208,7 @@ def device_settings_for(config: dict, device_id) -> dict:
     return nexus
 
 
-def _github(timeout):
+def _github(timeout, signed=True):
     """The address of data/console.yaml on GitHub, its branch and a session, or None without a token."""
     token = os.environ.get("GITHUB_TOKEN")
     if not token:
@@ -216,7 +216,7 @@ def _github(timeout):
     repo = os.environ.get("GITHUB_REPO", "RuggM146/nexus-server")
     return f"{GITHUB_API}/repos/{repo}/contents/{SETTINGS_FILE}", os.environ.get("GITHUB_BRANCH", "main"), \
         aiohttp.ClientSession(headers={
-            "Authorization": f"Bearer {token}",
+            **({"Authorization": f"Bearer {token}"} if signed else {}),
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }, timeout=aiohttp.ClientTimeout(total=timeout))
@@ -226,15 +226,17 @@ fetch_failed = False  # the running settings may be older than the saved ones: s
 settings_read = False  # GitHub said what is saved: only then "no board enrolled" can be believed
 
 
-async def fetch_settings():
+async def fetch_settings(signed=True):
     """At start-up, before the configuration is read: the settings saved after the last deploy."""
     global fetch_failed, settings_read
-    if not (github := _github(timeout=10)):
+    if not (github := _github(timeout=10, signed=signed)):
         return
     fetch_failed = True
     url, branch, session = github
     async with session, session.get(url, params={"ref": branch}) as res:
-        if res.status == 404:
+        if signed and res.status in (401, 403):  # expired token: the repository is public, it can still be read
+            return await fetch_settings(signed=False)
+        if signed and res.status == 404:  # not signed it could also be a private repository
             fetch_failed, settings_read = False, True  # nothing saved yet
             return
         if res.status != 200:

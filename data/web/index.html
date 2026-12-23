@@ -1158,10 +1158,11 @@
             showSteps();
         }
 
-        function pairingText({ enrolled, device_id, enrolled_at, fingerprint, saved, open_s, refused }) {
+        function pairingText({ enrolled, settings_read, device_id, enrolled_at, fingerprint, saved, open_s, refused }) {
             return [
                 enrolled ? `È abbinata la scheda ${device_id}, dal ${enrolled_at.slice(0, 10).split('-').reverse().join('/')} (impronta ${fingerprint}).`
-                    : 'Nessuna scheda abbinata: la prima che si collega viene accettata.',
+                    : settings_read ? 'Nessuna scheda abbinata: la prima che si collega viene accettata.'
+                    : 'Il server non ha potuto leggere da GitHub quale scheda è abbinata (GITHUB_TOKEN manca o è scaduto?): per ora chiunque può parlarci. Se non si risolve in pochi minuti, premi «Abbina di nuovo».',
                 saved === false && 'Non è stato salvato su GitHub: al prossimo riavvio del server si perde.',
                 refused && `Rifiutata una con un'altra chiave ${when(refused.at)} (${refused.device_id || 'senza codice'}): se è la tua, premi «Abbina di nuovo».`,
                 open_s > 0 && `Abbinamento aperto ancora per ${count(Math.ceil(open_s / 60), 'minuto', 'minuti')}: accendi Nexus o riavvialo.`

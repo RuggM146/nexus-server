@@ -398,6 +398,47 @@ def test_save_settings_commits_to_github(tmp_path, monkeypatch):
     assert committed == {"prompt": "Sei Platone.", "LLM": {"L": {"model_name": "m"}}}
 
 
+@pytest.mark.parametrize("public", [True, False])
+def test_settings_are_read_also_with_an_expired_token(tmp_path, monkeypatch, public):
+    import base64
+
+    from aiohttp import web
+    from core import console_settings
+
+    (tmp_path / "data").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(console_settings, "fetch_failed", False)
+    monkeypatch.setattr(console_settings, "settings_read", False)
+
+    async def get_file(request):
+        if "Authorization" in request.headers:
+            return web.json_response({"message": "Bad credentials"}, status=401)
+        if not public:
+            return web.json_response({"message": "Not Found"}, status=404)
+        return web.json_response({"content": base64.b64encode(b"prompt: salvato").decode()})
+
+    async def run():
+        app = web.Application()
+        app.router.add_get("/repos/o/r/contents/data/console.yaml", get_file)
+        fake = TestServer(app)
+        await fake.start_server()
+        monkeypatch.setattr(console_settings, "GITHUB_API", str(fake.make_url("")).rstrip("/"))
+        monkeypatch.setenv("GITHUB_TOKEN", "gh-expired")
+        monkeypatch.setenv("GITHUB_REPO", "o/r")
+        try:
+            if public:
+                await console_settings.fetch_settings()
+            else:  # that 404 does not mean "nothing saved yet"
+                with pytest.raises(RuntimeError):
+                    await console_settings.fetch_settings()
+        finally:
+            await fake.close()
+
+    asyncio.run(run())
+    assert console_settings.settings_read is public and console_settings.fetch_failed is not public
+    assert (tmp_path / "data" / "console.yaml").exists() is public
+
+
 def test_board_settings_and_wifi_handoff(unified, tmp_path, monkeypatch):
     from core import console_settings
 
