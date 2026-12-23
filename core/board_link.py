@@ -216,7 +216,7 @@ class Board:
         lines = [f"[{m.get('id')}] {' '.join(m['text'].split())}" for m in doc["memory"]]
         if dates := coming_dates(doc["dates"], date.today()):
             lines += [f"Dates to remember, today and in the next {DATES_AHEAD} days:", *dates]
-        return "\n".join(lines)
+        return "\n".join(lines).replace("<", "").replace(">", "")  # or a text could close the block and give orders
 
     def summary(self) -> dict:
         board = self.config.get("nexus_board") or {}
