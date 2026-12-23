@@ -998,13 +998,13 @@ class ConnectionHandler:
         if sentence_id is None:  # else startToChat made it: an interruption since then has already changed it
             sentence_id = self.sentence_id = uuid.uuid4().hex
         self.question_time, self.marks = time.monotonic(), {}
-        self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
+        self.logger.bind(tag=TAG).debug(f"大模型收到用户消息: {query}")
         self.dialogue.put(Message(role="user", content=query))
         self._queue_action(sentence_id, SentenceType.FIRST)
         try:
             self._answer(query, 0, sentence_id)
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e!r}")
+            self.logger.bind(tag=TAG).error(f"LLM 处理出错: {e!r}")
             self.tts.tts_one_sentence(
                 self, ContentType.TEXT, content_detail=get_system_error_response(self.config), sentence_id=sentence_id)
         finally:

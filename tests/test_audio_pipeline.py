@@ -508,6 +508,64 @@ def test_a_spoken_exit_ends_the_answer_before_it_closes(conversation, words):
     assert [m if isinstance(m, str) else m.get("state", m["type"]) for m in received] == ["stt", "start", "stop", "closed"]
 
 
+class _KeptLog(_Logger):
+    """What reaches the log at its normal level."""
+
+    def __init__(self):
+        self.lines = ""
+
+    def __getattr__(self, name):
+        def write(message="", *a, **k):
+            if name != "debug":
+                self.lines += f"{message}\n"
+        return write
+
+
+def test_what_is_said_stays_out_of_the_log(conversation):
+    log = _KeptLog()
+
+    async def scenario(conn):
+        conn.logger = log
+        await _ask(conn, "Ricordati che mi chiamo Anna")
+        await conn.until(lambda: _stops(conn))
+
+    assert _said(conversation(_Model(["Ciao Anna."]), scenario)) == "C"
+    assert log.lines and "Anna" not in log.lines
+
+
+@pytest.mark.parametrize("name, private", [("self.alarm.set_alarm", True), ("self.memory.add", True), ("self.music.play", False)])
+def test_alarms_and_memories_stay_out_of_the_log(stubs, monkeypatch, name, private):
+    from core.providers.tools import unified_tool_manager
+    from core.providers.tools.device_mcp import mcp_handler
+
+    log, tool = _KeptLog(), name.replace(".", "_")
+    monkeypatch.setattr(mcp_handler, "logger", log)
+    monkeypatch.setattr(unified_tool_manager, "setup_logging", lambda: log)
+
+    async def run():
+        client = mcp_handler.MCPClient()
+        client.name_mapping[tool], client.tools[tool] = name, {}
+        await client.set_ready(True)
+
+        async def send(message):
+            call = json.loads(message)["payload"]
+            assert call["params"] == {"name": name, "arguments": {"label": "visita"}}
+            await client.resolve_call_result(call["id"], {"content": [{"type": "text", "text": "visita: fatto"}]})
+
+        conn = types.SimpleNamespace(features={"mcp": True}, websocket=types.SimpleNamespace(send=send), logger=log)
+
+        async def execute(conn, tool, arguments):
+            return await mcp_handler.call_mcp_tool(conn, client, tool, json.dumps(arguments))
+
+        manager = unified_tool_manager.ToolManager(conn)
+        manager.executors["board"] = types.SimpleNamespace(execute=execute)
+        monkeypatch.setattr(manager, "get_tool_type", lambda tool: "board")
+        assert await manager.execute_tool(tool, {"label": "visita"}) == "visita: fatto"
+
+    asyncio.run(run())
+    assert name in log.lines and tool in log.lines and ("visita" in log.lines) is not private
+
+
 def test_cut_arguments_go_back_to_the_model_with_the_memories(conversation):
     async def scenario(conn):
         await _ask(conn, "Ricorda che mi chiamo Anna")

@@ -64,14 +64,14 @@ class ASRProvider(ASRProviderBase):
             answered = response is not None and response.status_code == 200
             if not answered and self.chat_backup.get("api_key"):
                 text = await asyncio.to_thread(self._ask_chat_model, audio)
-                logger.bind(tag=TAG).info(f"Heard by {self.chat_backup['model_name']} in {time.time() - start_time:.2f} s: {text}")
+                logger.bind(tag=TAG).info(f"Heard by {self.chat_backup['model_name']} in {time.time() - start_time:.2f} s: {len(text)} characters")
                 return text, file_path
             if answered:
                 result = response.json()
                 text = result.get("text", "")
                 scores = [(round(s.get("no_speech_prob", 0), 3), round(s.get("avg_logprob", 0), 2))
                           for s in result.get("segments") or []]
-                logger.bind(tag=TAG).info(f"Heard in {time.time() - start_time:.2f} s: {text} {scores}")
+                logger.bind(tag=TAG).info(f"Heard in {time.time() - start_time:.2f} s: {len(text)} characters {scores}")
                 return text, file_path
             else:
                 raise Exception("API请求失败: no model answered")

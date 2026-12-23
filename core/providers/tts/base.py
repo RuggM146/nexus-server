@@ -500,7 +500,7 @@ class TTSProviderBase(ABC):
                     add_device_output(self.conn.headers.get("device-id"), len(text))
 
             except Exception as e:
-                logger.bind(tag=TAG).error(f"audio_play_priority_thread: {text} {e}")
+                logger.bind(tag=TAG).error(f"audio_play_priority_thread: {e}")
 
     async def start_session(self, session_id):
         pass
@@ -620,8 +620,8 @@ class TTSProviderBase(ABC):
                 if done:
                     return
             except Exception as e:
-                logger.bind(tag=TAG).warning(f"语音生成失败{attempt + 1}次: {original_text}，错误: {e!r}")
-        logger.bind(tag=TAG).error(f"语音生成失败: {original_text}，请检查网络或服务是否正常")
+                logger.bind(tag=TAG).warning(f"语音生成失败{attempt + 1}次: {len(original_text)} characters，错误: {e!r}")
+        logger.bind(tag=TAG).error(f"语音生成失败: {len(original_text)} characters，请检查网络或服务是否正常")
 
     def _emit_ready(self, wait):
         """Queues the audio of the sentences for sending, in order: every one when wait,

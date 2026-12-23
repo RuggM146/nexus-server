@@ -162,7 +162,7 @@ class ASRProviderBase(ABC):
                 if raw_text.get("emotion"):
                     logger.bind(tag=TAG).info(f"识别情绪: {raw_text['emotion']}")
                 if raw_text.get("content"):
-                    logger.bind(tag=TAG).info(f"识别文本: {raw_text['content']}")
+                    logger.bind(tag=TAG).debug(f"识别文本: {raw_text['content']}")
                 if speaker_name:
                     logger.bind(tag=TAG).info(f"识别说话人: {speaker_name}")
 
@@ -172,7 +172,7 @@ class ASRProviderBase(ABC):
             else:
                 # 其他 ASR 返回的纯文本
                 if raw_text:
-                    logger.bind(tag=TAG).info(f"识别文本: {raw_text}")
+                    logger.bind(tag=TAG).debug(f"识别文本: {raw_text}")
                 if speaker_name:
                     logger.bind(tag=TAG).info(f"识别说话人: {speaker_name}")
 
