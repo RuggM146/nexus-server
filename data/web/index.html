@@ -1162,7 +1162,7 @@
             return [
                 enrolled ? `È abbinata la scheda ${device_id}, dal ${enrolled_at.slice(0, 10).split('-').reverse().join('/')} (impronta ${fingerprint}).`
                     : 'Nessuna scheda abbinata: la prima che si collega viene accettata.',
-                saved === false && 'Non è stato salvato su GitHub: al prossimo riavvio del server va rifatto.',
+                saved === false && 'Non è stato salvato su GitHub: al prossimo riavvio del server si perde.',
                 refused && `Rifiutata una con un'altra chiave ${when(refused.at)} (${refused.device_id || 'senza codice'}): se è la tua, premi «Abbina di nuovo».`,
                 open_s > 0 && `Abbinamento aperto ancora per ${count(Math.ceil(open_s / 60), 'minuto', 'minuti')}: accendi Nexus o riavvialo.`
             ].filter(Boolean).join(' ');
