@@ -4,7 +4,6 @@ from enum import Enum
 
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
-from plugins_func.register import Action
 
 
 class ToolType(Enum):
