@@ -133,15 +133,10 @@ class UnifiedServer:
             "VAD" in self.config.get("selected_module", {}),
             "ASR" in self.config.get("selected_module", {}),
             "LLM" in self.config.get("selected_module", {}),
-            False,
-            "Memory" in self.config.get("selected_module", {}),
-            "Intent" in self.config.get("selected_module", {}),
         )
         self._vad = modules.get("vad")
         self._asr = modules.get("asr")
         self._llm = modules.get("llm")
-        self._memory = modules.get("memory")
-        self._intent = modules.get("intent")
 
         self.board = board_link.Board(config, self.save_now)
         self.ota_handler = OTAHandler(config, self.board)
@@ -214,12 +209,7 @@ class UnifiedServer:
                 modules = initialize_modules(
                     self.logger,
                     self.config,
-                    False,
-                    False,
-                    True,
-                    False,
-                    False,
-                    False,
+                    init_llm=True,
                 )
                 if "llm" in modules:
                     self._llm = modules["llm"]
@@ -509,8 +499,6 @@ class UnifiedServer:
             self._vad,
             self._asr,
             self._llm,
-            self._memory,
-            self._intent,
             self,
         )
         handler.board = self.board if status == "ok" else None  # its memories are for it alone

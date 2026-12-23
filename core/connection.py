@@ -64,8 +64,6 @@ class ConnectionHandler:
             _vad,
             _asr,
             _llm,
-            _memory,
-            _intent,
             server=None,
     ):
         self.common_config = config
@@ -119,9 +117,7 @@ class ConnectionHandler:
         self._asr = _asr
         self._vad = _vad
         self.llm = _llm
-        self.memory = _memory
         self.board = None  # its document, set by the server for the enrolled board only (core/board_link.py)
-        self.intent = _intent
 
         # 为每个连接单独管理声纹识别
         self.voiceprint_provider = None
@@ -290,29 +286,6 @@ class ConnectionHandler:
 
                 threading.Thread(target=generate_title_task, daemon=True).start()
 
-            # 守护线程2：走老流程记忆保存（仅记忆，不含标题）
-            if self.memory:
-                # 使用线程池异步保存记忆
-                def save_memory_task():
-                    try:
-                        # 创建新事件循环（避免与主循环冲突）
-                        loop = asyncio.new_event_loop()
-                        asyncio.set_event_loop(loop)
-                        loop.run_until_complete(
-                            self.memory.save_memory(
-                                self.dialogue.dialogue, self.session_id
-                            )
-                        )
-                    except Exception as e:
-                        self.logger.bind(tag=TAG).error(f"保存记忆失败: {e}")
-                    finally:
-                        try:
-                            loop.close()
-                        except Exception:
-                            pass
-
-                # 启动线程保存记忆，不等待完成
-                threading.Thread(target=save_memory_task, daemon=True).start()
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"保存记忆失败: {e}")
         finally:
@@ -632,8 +605,6 @@ class ConnectionHandler:
                 self.asr.open_audio_channels(self), self.loop
             )
 
-            """加载记忆"""
-            self._initialize_memory()
             """加载意图识别"""
             self._initialize_intent()
             """初始化上报线程"""
@@ -757,12 +728,7 @@ class ConnectionHandler:
             self.logger.bind(tag=TAG).error(f"异步获取差异化配置失败: {e}")
             private_config = {}
 
-        init_llm, init_tts, init_memory, init_intent = (
-            False,
-            False,
-            False,
-            False,
-        )
+        init_llm, init_tts = False, False
 
         init_vad = check_vad_update(self.common_config, private_config)
         init_asr = check_asr_update(self.common_config, private_config)
@@ -794,14 +760,7 @@ class ConnectionHandler:
             self.config["selected_module"]["VLLM"] = private_config["selected_module"][
                 "VLLM"
             ]
-        if private_config.get("Memory", None) is not None:
-            init_memory = True
-            self.config["Memory"] = private_config["Memory"]
-            self.config["selected_module"]["Memory"] = private_config[
-                "selected_module"
-            ]["Memory"]
         if private_config.get("Intent", None) is not None:
-            init_intent = True
             self.config["Intent"] = private_config["Intent"]
             model_intent = private_config.get("selected_module", {}).get("Intent", {})
             self.config["selected_module"]["Intent"] = model_intent
@@ -836,8 +795,6 @@ class ConnectionHandler:
         # 获取声纹信息
         if private_config.get("voiceprint", None) is not None:
             self.config["voiceprint"] = private_config["voiceprint"]
-        if private_config.get("summaryMemory", None) is not None:
-            self.config["summaryMemory"] = private_config["summaryMemory"]
         if private_config.get("device_max_output_size", None) is not None:
             self.max_output_size = int(private_config["device_max_output_size"])
         if private_config.get("chat_history_conf", None) is not None:
@@ -865,8 +822,6 @@ class ConnectionHandler:
                 init_asr,
                 init_llm,
                 init_tts,
-                init_memory,
-                init_intent,
             )
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"初始化组件失败: {e}")
@@ -879,94 +834,13 @@ class ConnectionHandler:
             self.asr = modules["asr"]
         if modules.get("llm", None) is not None:
             self.llm = modules["llm"]
-        if modules.get("intent", None) is not None:
-            self.intent = modules["intent"]
-        if modules.get("memory", None) is not None:
-            self.memory = modules["memory"]
-
-    def _initialize_memory(self):
-        if self.memory is None:
-            return
-        """初始化记忆模块"""
-        self.memory.init_memory(
-            role_id=self.device_id,
-            llm=self.llm,
-            summary_memory=self.config.get("summaryMemory", None),
-            save_to_file=not self.read_config_from_api,
-        )
-
-        # 获取记忆总结配置
-        memory_config = self.config["Memory"]
-        memory_type = self.config["Memory"][self.config["selected_module"]["Memory"]][
-            "type"
-        ]
-        # 如果使用 nomen 或 mem_report_only，直接返回
-        if memory_type == "nomem" or memory_type == "mem_report_only":
-            return
-        # 使用 mem_local_short 模式
-        elif memory_type == "mem_local_short":
-            memory_llm_name = memory_config[self.config["selected_module"]["Memory"]][
-                "llm"
-            ]
-            if memory_llm_name and memory_llm_name in self.config["LLM"]:
-                # 如果配置了专用LLM，则创建独立的LLM实例
-                from core.utils import llm as llm_utils
-
-                memory_llm_config = self.config["LLM"][memory_llm_name]
-                memory_llm_type = memory_llm_config.get("type", memory_llm_name)
-                memory_llm = llm_utils.create_instance(
-                    memory_llm_type, memory_llm_config
-                )
-                self.logger.bind(tag=TAG).info(
-                    f"为记忆总结创建了专用LLM: {memory_llm_name}, 类型: {memory_llm_type}"
-                )
-                self.memory.set_llm(memory_llm)
-            else:
-                # 否则使用主LLM
-                self.memory.set_llm(self.llm)
-                self.logger.bind(tag=TAG).info("使用主LLM作为意图识别模型")
 
     def _initialize_intent(self):
-        if self.intent is None:
-            return
         self.intent_type = self.config["Intent"][
             self.config["selected_module"]["Intent"]
         ]["type"]
-        if self.intent_type == "function_call" or self.intent_type == "intent_llm":
+        if self.intent_type == "function_call":
             self.load_function_plugin = True
-        """初始化意图识别模块"""
-        # 获取意图识别配置
-        intent_config = self.config["Intent"]
-        intent_type = self.config["Intent"][self.config["selected_module"]["Intent"]][
-            "type"
-        ]
-
-        # 如果使用 nointent，直接返回
-        if intent_type == "nointent":
-            return
-        # 使用 intent_llm 模式
-        elif intent_type == "intent_llm":
-            intent_llm_name = intent_config[self.config["selected_module"]["Intent"]][
-                "llm"
-            ]
-
-            if intent_llm_name and intent_llm_name in self.config["LLM"]:
-                # 如果配置了专用LLM，则创建独立的LLM实例
-                from core.utils import llm as llm_utils
-
-                intent_llm_config = self.config["LLM"][intent_llm_name]
-                intent_llm_type = intent_llm_config.get("type", intent_llm_name)
-                intent_llm = llm_utils.create_instance(
-                    intent_llm_type, intent_llm_config
-                )
-                self.logger.bind(tag=TAG).info(
-                    f"为意图识别创建了专用LLM: {intent_llm_name}, 类型: {intent_llm_type}"
-                )
-                self.intent.set_llm(intent_llm)
-            else:
-                # 否则使用主LLM
-                self.intent.set_llm(self.llm)
-                self.logger.bind(tag=TAG).info("使用主LLM作为意图识别模型")
 
         """加载统一工具处理器"""
         self.func_handler = UnifiedToolHandler(self)
@@ -1045,12 +919,8 @@ class ConnectionHandler:
         response_message = []
         before = self.dialogue.dialogue[-1]
 
-        # The board's memories; 仅当query非空（代表用户询问）时查询记忆
+        # The board's memories
         memory_str = self.board.memory_prompt() if self.board else None
-        if memory_str is None and self.memory is not None and query:
-            memory_str = asyncio.run_coroutine_threadsafe(
-                self.memory.query_memory(query), self.loop
-            ).result()
 
         # 仅在该说话人首次出现时把身份注入 system，之后靠对话历史首轮保留，
         # 避免每轮在 system 重复出现名字诱导模型反复称呼
