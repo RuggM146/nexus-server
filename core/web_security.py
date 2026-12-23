@@ -3,15 +3,21 @@
 - API keys can come from environment variables instead of data/.config.yaml,
   so they never need to be committed to the (public) repository.
 - GET /api/config never returns secrets in clear text.
-- Every /api/* route requires the WEB_ADMIN_TOKEN (header X-Admin-Token).
+- Every /api/* route requires the panel's session (a signed cookie, given by POST /api/login
+  for the WEB_ADMIN_TOKEN) or, for scripts, the token itself in the header X-Admin-Token.
   Without a configured token, /api/* is only reachable from localhost.
 """
 
+import asyncio
 import copy
+import functools
+import hashlib
 import hmac
 import ipaddress
 import os
+import time
 from typing import Any, Dict, List, Tuple
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -115,32 +121,140 @@ def _is_loopback_request(request: web.Request) -> bool:
         return False
 
 
-def check_admin(request: web.Request):
-    """Returns None if allowed, otherwise the error response to send."""
-    expected = os.environ.get(ADMIN_TOKEN_ENV, "").strip()
-    if not expected:
-        if _is_loopback_request(request):
+# Request headers that must never reach the logs or the conversation's code
+SECRET_HEADERS = {"x-nexus-key", "x-admin-token", "authorization", "cookie"}
+
+
+def _token() -> str:
+    return os.environ.get(ADMIN_TOKEN_ENV, "").strip()
+
+
+# ---- Wrong passwords: each one makes every further try slower, with no lockout: anyone can
+# send wrong passwords, and that must not keep the owner out
+
+GUESS_MAX_WAIT_S = 10
+GUESSES_AT_ONCE = 5
+_guesses = {"failed": 0, "last": 0.0, "waiting": 0}
+
+
+async def right_password(given: str) -> bool | None:
+    """None: too many tries are already waiting for their answer."""
+    if time.monotonic() - _guesses["last"] > 15 * 60:
+        _guesses["failed"] = 0
+    if _guesses["failed"]:
+        if _guesses["waiting"] >= GUESSES_AT_ONCE:
             return None
-        return web.json_response(
-            {
-                "error": "admin_token_not_configured",
-                "reply": f"Console bloccata: imposta la variabile d'ambiente {ADMIN_TOKEN_ENV} sul server.",
-            },
-            status=403,
-        )
-    given = request.headers.get(ADMIN_TOKEN_HEADER, "")
-    if given and hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+        _guesses["waiting"] += 1
+        try:  # before looking at the password: the right one must not answer sooner than the wrong ones
+            await asyncio.sleep(min(GUESS_MAX_WAIT_S, 0.5 * 2 ** min(_guesses["failed"] - 1, 5)))
+        finally:
+            _guesses["waiting"] -= 1
+    right = hmac.compare_digest(given.encode("utf-8", "replace"), _token().encode("utf-8"))
+    if right:
+        _guesses["failed"] = 0
+    else:
+        _guesses["failed"] += 1
+        _guesses["last"] = time.monotonic()
+    return right
+
+
+# ---- The panel's session: a cookie "issued.counter.signature". The counter is saved in
+# console.yaml ("panel_session"): raising it signs every device out
+
+CONFIG = web.AppKey("config", dict)
+SESSION_S = 90 * 24 * 3600
+SESSION_RENEW_S = 24 * 3600
+
+
+@functools.lru_cache(maxsize=2)
+def _session_key(token: str) -> bytes:
+    # scrypt is slow on purpose: a stolen cookie must not help to guess a short password
+    return hashlib.scrypt(token.encode("utf-8"), salt=b"nexus panel session", n=2**14, r=8, p=1)
+
+
+def _cookie_name(request: web.Request) -> str:
+    # The browser accepts the __Host- prefix only over https: local tests go without
+    return "nexus" if _is_loopback_request(request) else "__Host-nexus"
+
+
+def _session_counter(request: web.Request) -> int:
+    return (request.app[CONFIG].get("panel_session") or {}).get("counter", 0)
+
+
+def _sign(issued, counter) -> str:
+    return hmac.new(_session_key(_token()), f"{issued}.{counter}".encode(), hashlib.sha256).hexdigest()
+
+
+def session_age(request: web.Request) -> int | None:
+    """Seconds since the request's session cookie was made; None if there is no valid one."""
+    parts = request.cookies.get(_cookie_name(request), "").split(".")
+    if not _token() or len(parts) != 3 or not all(p.isascii() for p in parts) or not parts[0].isdigit():
         return None
-    return web.json_response(
-        {"error": "unauthorized", "reply": "Token amministratore mancante o errato."},
-        status=401,
-    )
+    issued, counter, signature = parts
+    if not hmac.compare_digest(signature, _sign(issued, counter)) or counter != str(_session_counter(request)):
+        return None
+    age = int(time.time()) - int(issued)
+    return age if age < SESSION_S else None
+
+
+def start_session(request: web.Request, response: web.StreamResponse):
+    name, issued, counter = _cookie_name(request), int(time.time()), _session_counter(request)
+    response.set_cookie(name, f"{issued}.{counter}.{_sign(issued, counter)}", max_age=SESSION_S, path="/",
+                        httponly=True, secure=name.startswith("__Host-"), samesite="Lax")
+
+
+def end_session(request: web.Request, response: web.StreamResponse):
+    name = _cookie_name(request)
+    response.del_cookie(name, path="/", httponly=True, secure=name.startswith("__Host-"), samesite="Lax")
+
+
+def refusal(status: int, error: str, reply: str) -> web.Response:
+    return web.json_response({"success": False, "error": error, "reply": reply}, status=status)
+
+
+def not_configured() -> web.Response:
+    return refusal(403, "admin_token_not_configured",
+                   f"Console bloccata: imposta la variabile d'ambiente {ADMIN_TOKEN_ENV} sul server.")
+
+
+async def check_admin(request: web.Request):
+    """Returns None if allowed, otherwise the error response to send."""
+    if not _token():
+        return None if _is_loopback_request(request) else not_configured()
+    if session_age(request) is not None:
+        return None
+    given = request.headers.get(ADMIN_TOKEN_HEADER, "")
+    if given and await right_password(given):
+        return None
+    return refusal(401, "unauthorized", "Accesso scaduto o password errata: entra di nuovo.")
+
+
+def _foreign_write(request: web.Request) -> bool:
+    """A write sent by another site's page with the owner's cookie (CSRF)."""
+    if request.method in ("GET", "HEAD"):
+        return False
+    origin = request.headers.get("Origin")
+    if origin is None:  # browsers always send it with a cookie; scripts use the header
+        return session_age(request) is not None and ADMIN_TOKEN_HEADER not in request.headers
+    return urlsplit(origin).netloc != request.host
 
 
 @web.middleware
 async def admin_api_middleware(request: web.Request, handler):
-    if request.path.startswith("/api/") and request.method != "OPTIONS":
-        denied = check_admin(request)
-        if denied is not None:
+    if request.path != "/" and not request.path.startswith("/api/"):
+        return await handler(request)
+    if _foreign_write(request):
+        return refusal(403, "wrong_origin", "Richiesta rifiutata: arriva da un'altra pagina.")
+    if request.path != "/api/login":
+        denied = await check_admin(request)
+        if denied is not None and request.path != "/":
             return denied
-    return await handler(request)
+        request["admin"] = denied is None  # "/" has two pages
+    response = await handler(request)
+    age = session_age(request)
+    if age is not None and age > SESSION_RENEW_S and not response.cookies:
+        start_session(request, response)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response

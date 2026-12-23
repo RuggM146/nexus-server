@@ -2,14 +2,16 @@
 
 Render Free wipes the disk at every spin-down, restart and deploy. The console
 writes the few values it edits (personality prompt, LLM model/temperature/max
-tokens, TTS voice) to data/console.yaml and, when GITHUB_TOKEN is set, commits
+tokens, TTS voice, the board's fingerprint) to data/console.yaml and, when GITHUB_TOKEN is set, commits
 that file to the repository. The commit does not redeploy ("[skip render]"), so a
 save never cuts a conversation: every start fetches the file (fetch_settings) and
 config_loader merges it over data/.config.yaml.
 
-API keys are never written here: the repository is public.
+API keys and the user's own data (memories, alarms) are never written here: the repository
+is public.
 """
 
+import asyncio
 import base64
 import os
 import re
@@ -17,6 +19,8 @@ import time
 
 import aiohttp
 import yaml
+
+from config.config_loader import merge_configs
 
 SETTINGS_FILE = "data/console.yaml"
 GITHUB_API = "https://api.github.com"
@@ -47,6 +51,9 @@ def extract_settings(config: dict) -> dict:
     city = config.get("plugins", {}).get("get_weather", {}).get("default_location")
     if city:
         settings["plugins"] = {"get_weather": {"default_location": city}}
+    # Voices chosen for each character (core/characters.py), the enrolled board (core/board_link.py)
+    # and the number that signs the panel's sessions out (core/web_security.py)
+    settings.update({k: config[k] for k in ("character_voices", "nexus_board", "panel_session") if config.get(k)})
     return settings
 
 
@@ -67,6 +74,10 @@ TOOL_CATALOG = [
      "description": "«Quanto sono 50 dollari in euro?» Il cambio ufficiale del giorno (Banca centrale europea)."},
     {"id": "web_search", "name": "Ricerca sul web", "needs": "TAVILY_API_KEY",
      "description": "«Cerca su internet…». Risultati recenti dal web (Tavily, 1000 ricerche gratis al mese)."},
+    {"id": "gioca", "name": "Giochi",
+     "description": "«Giochiamo a un quiz». Quiz, indovinelli, vero o falso, venti domande, storia a bivi, indovina il numero, catena di parole. Ogni tanto può proporne uno lui."},
+    {"id": "cambia_personaggio", "name": "Cambio di personaggio",
+     "description": "«Parla come Socrate», «torna normale». Cambia personalità, voce e colore delle luci, anche per le volte dopo."},
     {"id": "nuova_conversazione", "name": "Nuova conversazione",
      "description": "«Nuova conversazione», «ricominciamo». Archivia la chat e riparte da zero."},
 ]
@@ -212,18 +223,19 @@ def _github(timeout):
 
 
 fetch_failed = False  # the running settings may be older than the saved ones: saving would undo those
+settings_read = False  # GitHub said what is saved: only then "no board enrolled" can be believed
 
 
 async def fetch_settings():
     """At start-up, before the configuration is read: the settings saved after the last deploy."""
-    global fetch_failed
+    global fetch_failed, settings_read
     if not (github := _github(timeout=10)):
         return
     fetch_failed = True
     url, branch, session = github
     async with session, session.get(url, params={"ref": branch}) as res:
         if res.status == 404:
-            fetch_failed = False  # nothing saved yet
+            fetch_failed, settings_read = False, True  # nothing saved yet
             return
         if res.status != 200:
             raise RuntimeError(f"GitHub answered {res.status}")
@@ -232,7 +244,21 @@ async def fetch_settings():
         raise RuntimeError("the saved settings are not valid")
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         f.write(text)
-    fetch_failed = False
+    fetch_failed, settings_read = False, True
+
+
+async def fetch_until_read(config: dict):
+    """GitHub did not answer at start-up: goes on asking, then puts the saved settings in the
+    running ones. Without them the enrolled board would stay a stranger until the next restart."""
+    while fetch_failed:
+        await asyncio.sleep(60)
+        try:
+            await fetch_settings()
+        except Exception:
+            continue
+        if os.path.exists(SETTINGS_FILE):
+            with open(SETTINGS_FILE, encoding="utf-8") as f:
+                config.update(merge_configs(config, yaml.safe_load(f) or {}))
 
 
 async def save_settings(config: dict) -> bool:

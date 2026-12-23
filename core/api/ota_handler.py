@@ -12,7 +12,7 @@ from aiohttp import web
 from core.auth import AuthManager
 from core.utils.util import get_local_ip, get_vision_url
 from core.console_settings import board_seen, device_settings_for
-from core.api.base_handler import BaseHandler
+from config.logger import setup_logging
 
 TAG = __name__
 
@@ -44,9 +44,11 @@ def _is_higher_version(a: str, b: str) -> bool:
     return False
 
 
-class OTAHandler(BaseHandler):
-    def __init__(self, config: dict):
-        super().__init__(config)
+class OTAHandler:
+    def __init__(self, config: dict, board):
+        self.config = config
+        self.logger = setup_logging()
+        self.board = board  # tells the enrolled board from anybody else (core/board_link.py)
         auth_config = config["server"].get("auth", {})
         self.auth_enable = auth_config.get("enabled", False)
         # 设备白名单
@@ -152,11 +154,8 @@ class OTAHandler(BaseHandler):
         """
         try:
             data = await request.text()
-            self.logger.bind(tag=TAG).debug(f"OTA请求方法: {request.method}")
-            self.logger.bind(tag=TAG).debug(f"OTA请求头: {request.headers}")
-            self.logger.bind(tag=TAG).debug(f"OTA请求数据: {data}")
 
-            device_id = request.headers.get("device-id", "")
+            device_id = request.headers.get("device-id", "").lower()
             if device_id:
                 self.logger.bind(tag=TAG).info(f"OTA请求设备ID: {device_id}")
             else:
@@ -298,10 +297,15 @@ class OTAHandler(BaseHandler):
                     f"未配置MQTT网关，为设备 {device_id} 下发WebSocket配置"
                 )
 
-            # Nexus: wake word and Wi-Fi chosen in the web console (core/console_settings.py)
-            return_json["nexus"] = device_settings_for(self.config, device_id)
-            board = data_json.get("board") if isinstance(data_json, dict) else None
-            board_seen(device_version, board.get("sd_songs") if isinstance(board, dict) else None)
+            # Nexus: wake word and Wi-Fi chosen in the web console (core/console_settings.py), only for
+            # the enrolled board. Anybody else gets the firmware, or 2.10.0 could not update itself.
+            if self.board.verify(request.headers) == "ok":
+                return_json["nexus"] = device_settings_for(self.config, device_id)
+                board = data_json.get("board") if isinstance(data_json, dict) else None
+                board_seen(device_version, board.get("sd_songs") if isinstance(board, dict) else None)
+            else:
+                return_json["websocket"] = {"url": self._get_websocket_url(local_ip, websocket_port)}
+                return_json.pop("mqtt", None)
 
             # Now check firmware files for updates
             try:
@@ -354,9 +358,7 @@ class OTAHandler(BaseHandler):
                 text=json.dumps(return_json, separators=(",", ":")),
                 content_type="application/json",
             )
-        finally:
-            self._add_cors_headers(response)
-            return response
+        return response
 
     async def handle_get(self, request):
         """处理 OTA GET 请求"""
@@ -371,9 +373,7 @@ class OTAHandler(BaseHandler):
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"OTA GET请求异常: {e}")
             response = web.Response(text="OTA接口异常", content_type="text/plain")
-        finally:
-            self._add_cors_headers(response)
-            return response
+        return response
 
     async def handle_download(self, request):
         """
@@ -413,9 +413,4 @@ class OTAHandler(BaseHandler):
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"固件下载异常: {e}")
             resp = web.Response(text="download error", status=500)
-        finally:
-            try:
-                self._add_cors_headers(resp)
-            except Exception:
-                pass
-            return resp
+        return resp

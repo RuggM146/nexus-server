@@ -11,10 +11,8 @@ except ImportError:
 from config.settings import load_config
 from config.logger import setup_logging
 from core.utils.util import get_local_ip, validate_mcp_endpoint
-from core.http_server import SimpleHttpServer
-from core.websocket_server import WebSocketServer
 from core.utils.util import check_ffmpeg_installed
-from core.console_settings import fetch_settings
+from core.console_settings import fetch_settings, fetch_until_read
 from core.utils.gc_manager import get_gc_manager
 from core.handle.helloHandle import preheat_wakeup_audio_cache
 
@@ -86,6 +84,8 @@ async def main():
     # 预热唤醒词音频编码缓存，让首条连接就命中
     asyncio.create_task(preheat_wakeup_audio_cache())
 
+    settings_task = asyncio.create_task(fetch_until_read(config))  # over at once when GitHub answered
+
     # 启动全局GC管理器（5分钟清理一次）
     gc_manager = get_gc_manager(interval_seconds=300)
     await gc_manager.start()
@@ -110,11 +110,6 @@ async def main():
             get_local_ip(),
             port,
         )
-    logger.bind(tag=TAG).info(
-        "视觉分析接口是\thttp://{}:{}/mcp/vision/explain",
-        get_local_ip(),
-        port,
-    )
     mcp_endpoint = config.get("mcp_endpoint", None)
     if mcp_endpoint is not None and "你" not in mcp_endpoint:
         # 校验MCP接入点格式
@@ -159,6 +154,7 @@ async def main():
 
         # 取消所有任务（关键修复点）
         stdin_task.cancel()
+        settings_task.cancel()
 
         # 等待任务终止（必须加超时）
         await asyncio.wait([stdin_task], timeout=3.0)

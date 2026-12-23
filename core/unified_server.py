@@ -1,23 +1,29 @@
 import os
 import json
+import time
 import asyncio
+import functools
 import inspect
 from aiohttp import web
 from typing import Dict, Any, List
 
 from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
-from core.api.vision_handler import VisionHandler
 from core.connection import ConnectionHandler
-from core.auth import AuthManager, AuthenticationError
 from core.utils.modules_initialize import initialize_modules
 from core.chat_history import get_chat_history, list_chats, record_chat_message
-from core import console_settings
+from core import board_link, characters, console_settings, quota
 from core.console_settings import save_settings
 from core.web_security import (
+    CONFIG,
+    SECRET_HEADERS,
     admin_api_middleware,
+    check_admin,
+    end_session,
     is_masked,
     mask_secrets,
+    right_password,
+    start_session,
 )
 
 TAG = __name__
@@ -68,7 +74,8 @@ class AiohttpWsAdapter:
     def __init__(self, ws: web.WebSocketResponse, request: web.Request):
         self._ws = ws
         self.request = type("Req", (), {
-            "headers": dict(request.headers),
+            # Without the secrets: the conversation's code writes the headers in the log
+            "headers": {k.lower(): v for k, v in request.headers.items() if k.lower() not in SECRET_HEADERS},
             "path": request.path_qs,
             "query": dict(request.query),
         })()
@@ -136,28 +143,48 @@ class UnifiedServer:
         self._memory = modules.get("memory")
         self._intent = modules.get("intent")
 
-        # Handlers
-        self.ota_handler = OTAHandler(config)
-        self.vision_handler = VisionHandler(config)
+        self.board = board_link.Board(config, self.save_now)
+        self.ota_handler = OTAHandler(config, self.board)
 
-        # Auth
-        auth_config = self.config["server"].get("auth", {})
-        self.auth_enable = auth_config.get("enabled", False)
-        self.allowed_devices = set(auth_config.get("allowed_devices", []))
-        secret_key = self.config["server"].get("auth_key", "default-key")
-        expire_seconds = auth_config.get("expire_seconds", None)
-        self.auth = AuthManager(secret_key=secret_key, expire_seconds=expire_seconds)
-
-        self.last_connected_device = "90:70:69:eb:12:60"
+        self.last_connected_device = None
         self.active_sessions_count = 0
 
     async def handle_index(self, request: web.Request) -> web.Response:
-        html_path = os.path.join(os.getcwd(), "data", "web", "index.html")
-        if os.path.exists(html_path):
-            with open(html_path, "r", encoding="utf-8") as f:
-                content = f.read()
-            return web.Response(text=content, content_type="text/html", charset="utf-8")
-        return web.Response(text="<h1>Nexus</h1>", content_type="text/html")
+        # Whoever is not signed in gets a page with a password field and nothing about Nexus
+        page = "index.html" if request["admin"] else "login.html"
+        with open(os.path.join(os.getcwd(), "data", "web", page), "r", encoding="utf-8") as f:
+            return web.Response(text=f.read(), content_type="text/html", charset="utf-8")
+
+    async def handle_login(self, request: web.Request) -> web.Response:
+        try:
+            password = (await request.json())["password"].strip()
+        except Exception:
+            return web.json_response({"success": False, "error": "Scrivi la password."}, status=400)
+        if not os.environ.get("WEB_ADMIN_TOKEN", "").strip():
+            return await check_admin(request) or web.json_response({"success": True})
+        right = await right_password(password)
+        if right is None:
+            return web.json_response(
+                {"success": False, "error": "Troppi tentativi insieme: riprova tra qualche secondo."}, status=429)
+        if not right:
+            return web.json_response({"success": False, "error": "Password errata."}, status=401)
+        response = web.json_response({"success": True})
+        start_session(request, response)
+        return response
+
+    async def handle_logout(self, request: web.Request) -> web.Response:
+        response = web.json_response({"success": True})
+        end_session(request, response)
+        return response
+
+    async def handle_logout_all(self, request: web.Request) -> web.Response:
+        """Signs out every browser, this one too."""
+        async with self.config_lock:
+            counter = (self.config.get("panel_session") or {}).get("counter", 0)
+            self.config["panel_session"] = {"counter": counter + 1}
+            response = web.json_response(await self._persist_settings())
+        end_session(request, response)
+        return response
 
     async def handle_get_config(self, request: web.Request) -> web.Response:
         # Never send API keys to the browser in clear text.
@@ -169,7 +196,6 @@ class UnifiedServer:
             async with self.config_lock:
                 selected = self.config.get("selected_module", {})
                 llm = self.config.get("LLM", {}).get(selected.get("LLM"))
-                tts = self.config.get("TTS", {}).get(selected.get("TTS"))
 
                 # Update the selected LLM
                 if llm is not None:
@@ -182,12 +208,7 @@ class UnifiedServer:
                     if data.get("api_key") and not is_masked(data["api_key"]):
                         llm["api_key"] = data["api_key"]
 
-                # Update the selected TTS voice
-                if "voice" in data and tts is not None:
-                    tts["voice"] = data["voice"]
-                for key in ("pitch", "rate"):  # Edge TTS: Hz and %, below zero = deeper, slower
-                    if key in data and tts is not None:
-                        tts[key] = max(-50, min(50, int(data[key])))
+                characters.set_voice(self.config, data)
 
                 # Re-initialize modules
                 modules = initialize_modules(
@@ -207,6 +228,8 @@ class UnifiedServer:
 
             self.logger.bind(tag=TAG).info("Config updated from Web Manager")
             return web.json_response(result)
+        except (ValueError, TypeError) as e:
+            return web.json_response({"success": False, "error": str(e)}, status=400)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"Error updating config: {e}")
             return web.json_response({"success": False, "error": str(e)}, status=500)
@@ -222,6 +245,37 @@ class UnifiedServer:
             warning = f"Applicato, ma non salvato su GitHub ({e}): si perde al prossimo riavvio."
         return {"success": True, "persisted": False, "warning": warning}
 
+    async def save_now(self) -> dict:
+        async with self.config_lock:
+            return await self._persist_settings()
+
+    def become(self, prompt: str):
+        """This personality from the next conversation on; its colours reach the board at once."""
+        characters.become(self.config, prompt)
+        self.board.wake()
+
+    async def handle_get_characters(self, request: web.Request) -> web.Response:
+        return web.json_response(characters.public_list(self.config))
+
+    async def handle_post_characters(self, request: web.Request) -> web.Response:
+        """{"id"} chooses a character; {"voice", "pitch", "rate"} change the voice of the current one."""
+        try:
+            data = dict(await request.json())
+        except Exception:
+            return web.json_response({"success": False, "error": "JSON atteso"}, status=400)
+        character = characters.find(data.get("id"))
+        if "id" in data and not character:
+            return web.json_response({"success": False, "error": "Personaggio sconosciuto."}, status=400)
+        async with self.config_lock:
+            if character:
+                self.become(character["prompt"])
+            try:
+                characters.set_voice(self.config, data)
+            except (ValueError, TypeError) as e:
+                return web.json_response({"success": False, "error": str(e)}, status=400)
+            result = await self._persist_settings()
+        return web.json_response(result)
+
     async def handle_get_prompt(self, request: web.Request) -> web.Response:
         # The personality: rendered as {{base_prompt}} inside agent-base-prompt.txt
         return web.Response(text=self.config.get("prompt", ""), content_type="text/plain", charset="utf-8")
@@ -236,7 +290,7 @@ class UnifiedServer:
             return web.json_response({"success": False, "error": "Il prompt è vuoto"}, status=400)
         async with self.config_lock:
             # New connections copy self.config, so the next conversation uses it
-            self.config["prompt"] = prompt.strip()
+            self.become(prompt.strip())
             result = await self._persist_settings()
         self.logger.bind(tag=TAG).info("Personality prompt updated from Web Manager")
         return web.json_response(result)
@@ -325,30 +379,45 @@ class UnifiedServer:
         )
         return web.json_response({"success": True})
 
-    async def handle_get_mcp(self, request: web.Request) -> web.Response:
-        mcp_paths = [
-            os.path.join(os.getcwd(), "data", ".mcp_server_settings.json"),
-            os.path.join(os.getcwd(), "mcp_server_settings.json"),
-        ]
-        for p in mcp_paths:
-            if os.path.exists(p):
-                with open(p, "r", encoding="utf-8") as f:
-                    try:
-                        return web.json_response(json.load(f))
-                    except Exception:
-                        pass
-        return web.json_response({"mcpServers": {}})
-
-    async def handle_post_mcp(self, request: web.Request) -> web.Response:
+    async def handle_board_command(self, make, request: web.Request) -> web.Response:
+        """A write that the board must do: it answers with what the board said (core/board_link.py)."""
         try:
-            data = await request.json()
-            mcp_path = os.path.join(os.getcwd(), "data", ".mcp_server_settings.json")
-            with open(mcp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            self.logger.bind(tag=TAG).info("MCP settings updated from Web Manager")
-            return web.json_response({"success": True})
-        except Exception as e:
-            return web.json_response({"success": False, "error": str(e)}, status=500)
+            data = await request.json() if request.can_read_body else {}
+            if not isinstance(data, dict):
+                raise ValueError("JSON atteso")
+            command, arguments = make(self.board, data)
+        except ValueError as e:
+            text = str(e) if not isinstance(e, json.JSONDecodeError) else "JSON atteso"
+            return web.json_response({"success": False, "error": text}, status=400)
+        status, answer = await self.board.run(command, arguments)
+        return web.json_response(answer, status=status)
+
+    async def handle_get_board(self, request: web.Request) -> web.Response:
+        return web.json_response(self.board.summary())
+
+    async def handle_pair(self, request: web.Request) -> web.Response:
+        """"Abbina di nuovo": for ten minutes the first board with a new key takes the place of the old one."""
+        self.board.open_pairing()
+        return web.json_response({"success": True, "open_s": self.board.pairing_left()})
+
+    async def handle_get_part(self, part, request: web.Request) -> web.Response:
+        """A part of the board's document; null when the board has not sent it since the start."""
+        doc = self.board.doc
+        return web.json_response({"connected": self.board.connected(), part: doc and doc[part]})
+
+    async def handle_get_music(self, request: web.Request) -> web.Response:
+        state = self.board.state
+        return web.json_response({"connected": self.board.connected(), "seen_at": self.board.seen_at,
+                                  **{k: state.get(k) for k in ("music", "sd", "volume", "stop_in_min", "device")}})
+
+    async def handle_backup(self, request: web.Request) -> web.Response:
+        if self.board.doc is None:
+            return web.json_response({"success": False, "error": "Nexus non ha ancora mandato i suoi dati."}, status=409)
+        name = f"nexus-copia-{time.strftime('%Y-%m-%d')}.json"
+        return web.json_response({"doc": self.board.doc}, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def handle_get_quota(self, request: web.Request) -> web.Response:
+        return web.json_response({**quota.report(self.config), "server": await asyncio.to_thread(quota.server_facts)})
 
     async def handle_get_status(self, request: web.Request) -> web.Response:
         return web.json_response({
@@ -376,6 +445,8 @@ class UnifiedServer:
             )
 
         system_prompt = self.config.get("prompt") or "You are a helpful assistant."
+        if memories := self.board.memory_prompt():
+            system_prompt += f"\n\nThe person you talk with asked you to remember:\n{memories}"
 
         # Short context: the last turns of the shared chat history
         context = [
@@ -409,20 +480,18 @@ class UnifiedServer:
         record_chat_message("assistant", clean_reply)
         return web.json_response({"reply": clean_reply})
 
-    async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+    async def handle_ws(self, request: web.Request) -> web.StreamResponse:
+        status = self.board.verify(request.headers)
+        if not self.board.lets_in(status):
+            return web.Response(status=401)
         ws = web.WebSocketResponse(heartbeat=30.0)
         await ws.prepare(request)
         adapter = AiohttpWsAdapter(ws, request)
 
-        device_id = request.headers.get("device-id") or request.query.get("device-id")
-        if device_id:
+        device_id = request.headers.get("device-id")
+        if status == "ok":
             self.last_connected_device = device_id
             console_settings.board_seen()
-            adapter.request.headers["device-id"] = device_id
-        if "client-id" in request.query:
-            adapter.request.headers["client-id"] = request.query["client-id"]
-        if "authorization" in request.query:
-            adapter.request.headers["authorization"] = request.query["authorization"]
 
         self.logger.bind(tag=TAG).info(f"WebSocket client connection established for device: {device_id}")
         self.active_sessions_count += 1
@@ -436,6 +505,7 @@ class UnifiedServer:
             self._intent,
             self,
         )
+        handler.board = self.board if status == "ok" else None  # its memories are for it alone
 
         try:
             await handler.handle_connection(adapter)
@@ -448,11 +518,15 @@ class UnifiedServer:
         return ws
 
     def create_app(self) -> web.Application:
-        # /api/* (config, prompt, MCP, chat) requires WEB_ADMIN_TOKEN
+        # /api/* requires the panel's session or WEB_ADMIN_TOKEN
         app = web.Application(middlewares=[admin_api_middleware])
+        app[CONFIG] = self.config
 
         # Web Manager & REST APIs
         app.router.add_get("/", self.handle_index)
+        app.router.add_post("/api/login", self.handle_login)
+        app.router.add_post("/api/logout", self.handle_logout)
+        app.router.add_post("/api/logout_all", self.handle_logout_all)
         app.router.add_get("/api/config", self.handle_get_config)
         app.router.add_post("/api/config", self.handle_post_config)
         app.router.add_get("/api/prompt", self.handle_get_prompt)
@@ -464,22 +538,27 @@ class UnifiedServer:
         app.router.add_get("/api/chats", self.handle_get_chats)
         app.router.add_get("/api/tools", self.handle_get_tools)
         app.router.add_post("/api/tools", self.handle_post_tools)
-        app.router.add_get("/api/mcp", self.handle_get_mcp)
-        app.router.add_post("/api/mcp", self.handle_post_mcp)
+        app.router.add_get("/api/characters", self.handle_get_characters)
+        app.router.add_post("/api/characters", self.handle_post_characters)
+        app.router.add_get("/api/quota", self.handle_get_quota)
+
+        # The board's own data: read from the last copy it sent, changed only by the board itself
+        app.router.add_get("/api/board", self.handle_get_board)
+        app.router.add_post("/api/board/pair", self.handle_pair)
+        for part in ("alarms", "memory", "night"):
+            app.router.add_get(f"/api/{part}", functools.partial(self.handle_get_part, part))
+        app.router.add_get("/api/music", self.handle_get_music)
+        app.router.add_get("/api/backup", self.handle_backup)
+        for path, make in board_link.COMMAND_ROUTES.items():
+            app.router.add_post(path, functools.partial(self.handle_board_command, make))
         app.router.add_get("/api/status", self.handle_get_status)
         app.router.add_post("/api/chat", self.handle_post_chat)
 
         # OTA endpoints (for ESP32 hardware handshake)
         app.router.add_get("/xiaozhi/ota/", self.ota_handler.handle_get)
         app.router.add_post("/xiaozhi/ota/", self.ota_handler.handle_post)
-        app.router.add_options("/xiaozhi/ota/", self.ota_handler.handle_options)
         app.router.add_get("/xiaozhi/ota/download/{filename}", self.ota_handler.handle_download)
-        app.router.add_options("/xiaozhi/ota/download/{filename}", self.ota_handler.handle_options)
-
-        # Vision endpoints
-        app.router.add_get("/mcp/vision/explain", self.vision_handler.handle_get)
-        app.router.add_post("/mcp/vision/explain", self.vision_handler.handle_post)
-        app.router.add_options("/mcp/vision/explain", self.vision_handler.handle_options)
+        app.router.add_post("/xiaozhi/board/sync", self.board.handle_sync)
 
         # WebSocket endpoints (Audio stream for ESP32)
         app.router.add_get("/xiaozhi/v1/", self.handle_ws)

@@ -3,8 +3,6 @@
 import json
 import asyncio
 import re
-from core.utils.util import get_vision_url
-from core.utils.auth import AuthToken
 from config.logger import setup_logging
 from .mcp_client import MCPClient
 from typing import TYPE_CHECKING
@@ -147,18 +145,6 @@ async def handle_mcp_message(
 
 async def send_mcp_initialize_message(conn: "ConnectionHandler"):
     """发送MCP初始化消息"""
-
-    vision_url = get_vision_url(conn.config)
-
-    # 密钥生成token
-    auth = AuthToken(conn.config["server"]["auth_key"])
-    token = auth.generate_token(conn.headers.get("device-id"))
-
-    vision = {
-        "url": vision_url,
-        "token": token,
-    }
-
     payload = {
         "jsonrpc": "2.0",
         "id": 1,  # mcpInitializeID
@@ -168,7 +154,6 @@ async def send_mcp_initialize_message(conn: "ConnectionHandler"):
             "capabilities": {
                 "roots": {"listChanged": True},
                 "sampling": {},
-                "vision": vision,
             },
             "clientInfo": {
                 "name": "XiaozhiClient",
@@ -281,14 +266,16 @@ async def call_mcp_tool(
         "params": {"name": actual_name, "arguments": arguments},
     }
 
-    logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}，参数: {args}")
+    # What the user asked to remember stays out of the log
+    private = actual_name.startswith("self.memory.")
+    logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}，参数: {'...' if private else args}")
     await send_mcp_message(conn, payload)
 
     try:
         # Wait for response or timeout
         raw_result = await asyncio.wait_for(result_future, timeout=timeout)
         logger.bind(tag=TAG).info(
-            f"客户端mcp工具调用 {actual_name} 成功，原始结果: {raw_result}"
+            f"客户端mcp工具调用 {actual_name} 成功，原始结果: {'...' if private else raw_result}"
         )
 
         if isinstance(raw_result, dict):

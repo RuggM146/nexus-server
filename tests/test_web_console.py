@@ -10,14 +10,13 @@ import sys
 import types
 
 import pytest
+from aiohttp import DummyCookieJar
 from aiohttp.test_utils import TestClient, TestServer
 
 STUBBED_MODULES = {
     "config.logger": {"setup_logging": lambda *a, **k: None},
     "core.api.ota_handler": {"OTAHandler": object},
-    "core.api.vision_handler": {"VisionHandler": object},
     "core.connection": {"ConnectionHandler": object},
-    "core.auth": {"AuthManager": object, "AuthenticationError": Exception},
     "core.utils.modules_initialize": {"initialize_modules": lambda *a, **k: {}},
 }
 
@@ -29,7 +28,7 @@ class _Logger:
     def info(self, *a, **k):
         pass
 
-    error = warning = info
+    error = warning = debug = info
 
 
 class SyncGeneratorLLM:
@@ -89,17 +88,16 @@ def make_server(module, llm, config=None):
     server.logger = _Logger()
     server.config_lock = asyncio.Lock()
     server._llm = llm
+    server._vad = server._asr = server._memory = server._intent = None
     server.last_connected_device = "test"
     server.active_sessions_count = 0
+    server.board = module.board_link.Board(server.config, server.save_now)
     async def _noop(request):
         from aiohttp import web
 
         return web.Response(text="ok")
 
-    server.ota_handler = types.SimpleNamespace(
-        handle_get=_noop, handle_post=_noop, handle_options=_noop, handle_download=_noop
-    )
-    server.vision_handler = types.SimpleNamespace(handle_get=_noop, handle_post=_noop, handle_options=_noop)
+    server.ota_handler = types.SimpleNamespace(handle_get=_noop, handle_post=_noop, handle_download=_noop)
     return server
 
 
@@ -173,7 +171,7 @@ def test_api_requires_admin_token(unified):
     async def run():
         client = await _client(make_server(unified, SyncGeneratorLLM(["x"])))
         try:
-            for method, path in [("GET", "/api/config"), ("POST", "/api/mcp"), ("POST", "/api/chat")]:
+            for method, path in [("GET", "/api/config"), ("GET", "/api/memory"), ("POST", "/api/chat")]:
                 res = await client.request(method, path, json={})
                 assert res.status == 401, path
                 res = await client.request(method, path, json={}, headers={"X-Admin-Token": "wrong"})
@@ -472,3 +470,429 @@ def test_tool_catalog(unified, tmp_path, monkeypatch):
     # Outside the catalog stays; catalog tools in catalog order
     assert server.config["Intent"]["function_call"]["functions"] == ["hass_state", "play_radio", "get_news"]
     assert "play_radio" in (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")
+
+
+# ---- The board: key, sync, commands (core/board_link.py)
+
+KEY, OTHER_KEY = "a1" * 32, "b2" * 32
+DOC = {
+    "alarms": [{"id": 1, "h": 7, "m": 0, "days": 31, "on": True, "sound": "classic", "label": "", "morning": True}],
+    "memory": [{"id": 4, "text": "Si chiama Anna"}],
+    "night": {"on": False, "start": "23:00", "end": "07:00", "volume": 30, "leds": "dim"},
+    "settings": {"alarm_volume": 100, "led_music": True, "interrupt": True},
+}
+
+
+@pytest.fixture
+def board_server(unified, tmp_path, monkeypatch):
+    from core import board_link, console_settings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(console_settings, "settings_read", True)
+    monkeypatch.setattr(console_settings, "last_device_id", None)
+    monkeypatch.setattr(console_settings, "board_state", {"version": None, "last_seen": None, "sd": None})
+    monkeypatch.setattr(board_link, "POLL_S", 0.2)
+    return make_server(unified, SyncGeneratorLLM(["ok"]))
+
+
+def _headers(key=KEY):
+    return {"X-Nexus-Key": key, "Device-Id": "AA:BB:CC:DD:EE:FF"}
+
+
+def test_board_key_is_trusted_at_first_and_then_only_while_pairing(board_server, tmp_path, monkeypatch):
+    from core import console_settings
+
+    board = board_server.board
+
+    async def run():
+        monkeypatch.setattr(console_settings, "settings_read", False)
+        assert board.verify(_headers()) == "legacy" and "nexus_board" not in board.config  # GitHub was silent
+        monkeypatch.setattr(console_settings, "settings_read", True)
+        assert board.verify({}) == "legacy" and board.lets_in("legacy")
+        assert board.verify(_headers("è" * 64)) == "legacy" and board.verify(_headers("a1")) == "legacy"
+        assert board.verify(_headers()) == "ok" and board.verify(_headers()) == "ok"
+        await board._saving
+        assert board.verify(_headers(OTHER_KEY)) == "refused" and board.verify(_headers("è")) == "refused"
+        assert not board.lets_in("refused") and not board.lets_in(board.verify({}))
+        assert board.refused["device_id"] == "aa:bb:cc:dd:ee:ff"
+        board.doc = {"memory": []}
+        board.open_pairing()
+        assert board.verify(_headers(OTHER_KEY)) == "ok" and board.doc is None and not board.pairing_left()
+        assert board.verify(_headers()) == "refused"  # the old board is out, and pairing is closed again
+        await board._saving
+
+    asyncio.run(run())
+    saved = (tmp_path / "data" / "console.yaml").read_text(encoding="utf-8")
+    assert "key_sha256" in saved and KEY not in saved and OTHER_KEY not in saved
+
+
+def test_panel_writes_reach_the_board_and_come_back(board_server, monkeypatch):
+    from core import board_link
+
+    async def run():
+        client = await _client(board_server)
+        done = []
+
+        async def sync(**body):
+            res = await client.post("/xiaozhi/board/sync", headers=_headers(), json={"fw": "3.0.0", "rev": 7, **body})
+            assert res.status == 200
+            return await res.json()
+
+        async def board_does(ok=True, **after):
+            """The board polls until it gets a command, does it and confirms with its next poll."""
+            while not (commands := (await sync())["commands"]):
+                pass
+            done.extend(commands)
+            await sync(results=[{"id": c["id"], "ok": ok, "msg": "" if ok else "Sveglie piene"} for c in commands], **after)
+
+        async def panel(path, body, **board):
+            answer, _ = await asyncio.gather(client.post(path, json=body, headers=TOKEN), board_does(**board))
+            return answer.status, await answer.json()
+
+        async def read(path):
+            return await (await client.get(path, headers=TOKEN)).json()
+
+        try:
+            res = await client.post("/xiaozhi/board/sync", json={})
+            assert res.status == 401
+            res = await client.post("/api/memory", json={"text": "ciao"}, headers=TOKEN)
+            assert res.status == 400 and "non ha ancora mandato" in (await res.json())["error"]
+            res = await client.post("/api/alarms/stop", headers=TOKEN)
+            assert res.status == 409 and (await res.json())["connected"] is False
+            assert await read("/api/alarms") == {"connected": False, "alarms": None}
+            assert (await client.get("/api/backup", headers=TOKEN)).status == 409
+
+            first = await sync(state={"volume": 60, "sd": {"present": True, "songs": 3}, "music": {"playing": False}})
+            assert first["need_doc"] is True and first["commands"] == [] and first["color"] == [0, 90, 255]
+            assert (await sync(doc=DOC))["need_doc"] is False
+            assert await read("/api/alarms") == {"connected": True, "alarms": DOC["alarms"]}
+            assert (await read("/api/device"))["sd"] == {"present": True, "songs": 3}
+            assert (await read("/api/music"))["volume"] == 60
+            assert "Anna" in await (await client.get("/api/backup", headers=TOKEN)).text()
+
+            new = {**DOC, "memory": DOC["memory"] + [{"id": 5, "text": "Ama il tè"}]}
+            assert await panel("/api/memory", {"text": " Ama  il tè "}, doc=new, rev=8) == (200, {"success": True})
+            assert done[-1]["cmd"] == "memory.save" and done[-1]["args"] == {"text": "Ama il tè"}
+            assert (await read("/api/memory"))["memory"] == new["memory"]  # already there when the answer arrives
+
+            assert (await panel("/api/alarms", {"id": 1, "on": False}))[0] == 200
+            assert done[-1]["args"] == {**DOC["alarms"][0], "on": False}
+            status, answer = await panel("/api/alarms", {"h": 8, "m": 30}, ok=False)
+            assert status == 400 and answer["error"] == "Sveglie piene"
+            assert (await panel("/api/night", {"on": True}))[0] == 200
+            assert done[-1] == {"id": done[-1]["id"], "cmd": "night.set", "args": {**DOC["night"], "on": True}}
+            assert (await panel("/api/music", {"action": "stop_in", "minutes": 30}))[0] == 200
+            assert (await panel("/api/restore", {"doc": DOC}))[0] == 200 and done[-1]["args"] == {"doc": DOC}
+            assert [c["id"] for c in done] == sorted({c["id"] for c in done})
+
+            # A command the board never confirms: said honestly, and sent again only after a while
+            monkeypatch.setattr(board_link, "CONFIRM_S", 0.1)
+            res = await client.post("/api/board/volume", json={"volume": 40}, headers=TOKEN)
+            assert res.status == 504 and (await res.json())["pending"] is True
+            assert [c["cmd"] for c in (await sync())["commands"]] == ["volume.set"]
+            assert (await sync())["commands"] == []
+            monkeypatch.setattr(board_link, "RESEND_S", 0)
+            assert [c["cmd"] for c in (await sync())["commands"]] == ["volume.set"]
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_the_newest_poll_wins(board_server, monkeypatch):
+    from core import board_link
+
+    monkeypatch.setattr(board_link, "POLL_S", 5)
+    board = board_server.board
+    board.doc, board.rev = DOC, 7
+
+    async def run():
+        old = asyncio.create_task(board.sync({"rev": 7}))
+        await asyncio.wait([old], timeout=0.05)
+        new = asyncio.create_task(board.sync({"rev": 7}))
+        assert (await asyncio.wait_for(old, 1))["commands"] == []
+        panel = asyncio.create_task(board.run("alarm.stop", {}))
+        command = (await asyncio.wait_for(new, 1))["commands"][0]
+        done = asyncio.create_task(board.sync({"rev": 7, "results": [{"id": command["id"], "ok": True}]}))
+        assert (await asyncio.wait_for(panel, 1))[0] == 200
+        board.wake()  # other colours: the board hears of them at once
+        assert (await asyncio.wait_for(done, 1))["commands"] == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/alarms", {"h": 24, "m": 0}), ("/api/alarms", {"h": "7", "m": 0}), ("/api/alarms", {"h": True, "m": 0}),
+    ("/api/alarms", {"id": 9, "h": 7, "m": 0}), ("/api/alarms", {"h": 7, "m": 0, "sound": "forte"}),
+    ("/api/alarms", {"h": 7, "m": 0, "label": "è" * 31}), ("/api/alarms", [1]), ("/api/alarms/delete", {}),
+    ("/api/memory", {"text": "  "}), ("/api/memory", {"text": "x" * 201}), ("/api/memory", {"id": 1, "text": "x"}),
+    ("/api/night", {"start": "24:00"}), ("/api/night", {"on": 1}), ("/api/music", {"action": "balla"}),
+    ("/api/music", {"action": "mode"}), ("/api/board/settings", {}), ("/api/board/volume", {"volume": 101}),
+    ("/api/restore", {}), ("/api/restore", {"doc": {**DOC, "memory": [{"id": 1, "text": "x" * 190}] * 40}}),
+])
+def test_wrong_values_never_reach_the_board(board_server, path, body):
+    board_server.board.doc = DOC
+
+    async def run():
+        client = await _client(board_server)
+        try:
+            res = await client.post(path, json=body, headers=TOKEN)
+            assert res.status == 400 and (await res.json())["error"]
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert not board_server.board._commands
+
+
+def test_only_the_enrolled_board_can_talk(board_server, unified, monkeypatch):
+    class Handler:
+        def __init__(self, *a):
+            self.board = "not set"
+
+        async def handle_connection(self, adapter):
+            seen.append((self.board, adapter.request.headers))
+            await adapter.ws.close()
+
+    seen = []
+    monkeypatch.setattr(unified, "ConnectionHandler", Handler)
+
+    async def run():
+        client = await _client(board_server)
+        try:
+            for headers in ({}, _headers()):  # before and at the enrolment
+                ws = await client.ws_connect("/xiaozhi/v1/", headers=headers)
+                await ws.receive()
+            for headers in ({}, _headers(OTHER_KEY)):
+                assert (await client.get("/xiaozhi/v1/", headers=headers)).status == 401
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert [board for board, _ in seen] == [None, board_server.board]
+    assert KEY not in str(seen[1][1]) and seen[1][1]["device-id"] == "AA:BB:CC:DD:EE:FF"
+
+
+def test_ota_gives_the_firmware_to_all_and_the_settings_only_to_the_board(board_server, tmp_path, monkeypatch):
+    from core import console_settings
+
+    monkeypatch.delitem(sys.modules, "core.api.ota_handler")  # the real one
+    OTAHandler = importlib.import_module("core.api.ota_handler").OTAHandler
+    (tmp_path / "data" / "bin").mkdir(parents=True)
+    (tmp_path / "data" / "bin" / "esp32-s3-audio-board_9.0.0.bin").write_bytes(b"x")
+    monkeypatch.setattr(console_settings, "pending_wifi", {})
+    config = board_server.config
+    config["server"].update(websocket="wss://nexus.example/xiaozhi/v1/", vision_explain="https://nexus.example/mcp/vision/explain")
+    config["nexus_device"] = {"wake_word": "nexus", "wake_sensitivity": 3}
+    board_server.ota_handler = OTAHandler(config, board_server.board)
+    board_server.ota_handler.logger = _Logger()
+    body = {"application": {"version": "2.10.0"}, "board": {"type": "esp32-s3-audio-board", "sd_songs": 3}}
+
+    async def run():
+        client = await _client(board_server)
+
+        async def ask(headers):
+            res = await client.post("/xiaozhi/ota/", json=body, headers={"Client-Id": "c", **headers})
+            assert res.status == 200 and "Access-Control-Allow-Origin" not in res.headers
+            return await res.json()
+
+        try:
+            stranger = await ask({"Device-Id": "aa:bb:cc:dd:ee:ff"})
+            assert stranger["firmware"]["version"] == "9.0.0"
+            assert "nexus" not in stranger and "token" not in stranger["websocket"] and stranger["websocket"]["url"]
+            assert console_settings.last_device_id is None
+            assert (await ask(_headers()))["nexus"]["wake_word"]
+            assert console_settings.last_device_id == "aa:bb:cc:dd:ee:ff"
+            assert "nexus" not in await ask(_headers(OTHER_KEY))
+            assert (await client.options("/xiaozhi/ota/")).status == 405
+            for gone in ("/mcp/vision/explain", "/api/mcp"):
+                assert (await client.get(gone, headers=TOKEN)).status == 404
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+# ---- The panel's session (core/web_security.py)
+
+@pytest.fixture
+def no_guesses(monkeypatch):
+    from core import web_security
+
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(web_security, "_guesses", {"failed": 0, "last": 0.0, "waiting": 0})
+    monkeypatch.setattr(web_security, "asyncio", types.SimpleNamespace(sleep=sleep))
+    return waits
+
+
+def test_sign_in_once_and_be_remembered(board_server, no_guesses, monkeypatch):
+    import shutil
+    from pathlib import Path
+    from core import web_security
+
+    shutil.copytree(Path(__file__).parent.parent / "data" / "web", "data/web")
+
+    async def run():
+        client = await _client(board_server)
+        origin = {"Origin": str(client.make_url("/")).rstrip("/")}
+        try:
+            page = await client.get("/")
+            text = await page.text()
+            assert "Password" in text and "Nexus" not in text and "/api/config" not in text
+            assert page.headers["Cache-Control"] == "no-store" and "frame-ancestors 'none'" in page.headers["Content-Security-Policy"]
+            assert (await client.post("/api/login", json={"password": "sbagliata"})).status == 401
+            res = await client.post("/api/login", json={"password": "s3cret"})
+            cookie = res.cookies["nexus"]  # loopback over http: no prefix, no Secure
+            assert res.status == 200 and cookie["httponly"] and cookie["samesite"] == "Lax"
+            assert "s3cret" not in cookie.value
+
+            assert "/api/config" in await (await client.get("/")).text()
+            res = await client.get("/api/config")
+            assert res.status == 200 and not res.cookies  # renewed once a day, not at every request
+            # Another site's page can make the browser send the cookie, not the right Origin
+            for headers in ({"Origin": "https://evil.example"}, {"Origin": "null"}, {}):
+                assert (await client.post("/api/board/pair", headers=headers)).status == 403
+            assert (await client.post("/api/board/pair", headers=origin)).status == 200
+
+            now = web_security.time.time()
+            monkeypatch.setattr(web_security.time, "time", lambda: now + 2 * 86400)
+            assert (await client.get("/api/config")).cookies["nexus"].value != cookie.value
+            assert (await client.post("/api/logout", headers=origin)).status == 200
+            assert (await client.get("/api/config")).status == 401
+
+            await client.close()
+            client = TestClient(TestServer(board_server.create_app()), cookie_jar=DummyCookieJar())  # sends only what is written here
+            await client.start_server()
+            old = {"Cookie": f"nexus={cookie.value}"}
+            assert (await client.get("/api/config", headers=old)).status == 200
+            issued, counter, signature = cookie.value.split(".")
+            for wrong in (f"{int(issued) + 1}.{counter}.{signature}", f"{issued}.1.{signature}", "a.b.c", "è.0.x", f"{issued}.{counter}.è"):
+                assert (await client.get("/api/config", headers={"Cookie": f"nexus={wrong}"})).status == 401
+            assert (await client.post("/api/logout_all", headers=TOKEN)).status == 200
+            assert (await client.get("/api/config", headers=old)).status == 401
+            res = await client.post("/api/login", json={"password": "s3cret"})
+            new = {"Cookie": f"nexus={res.cookies['nexus'].value}"}
+            assert (await client.get("/api/config", headers=new)).status == 200
+            monkeypatch.setattr(web_security.time, "time", lambda: now + 93 * 86400)
+            assert (await client.get("/api/config", headers=new)).status == 401
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert board_server.config["panel_session"] == {"counter": 1}
+    assert "panel_session" in open("data/console.yaml", encoding="utf-8").read()
+
+
+def test_cookie_over_https_is_locked_to_the_site(unified, no_guesses):
+    async def run():
+        client = await _client(make_server(unified, None))
+        try:
+            res = await client.post("/api/login", json={"password": "s3cret"}, headers={"X-Forwarded-For": "203.0.113.5"})
+            cookie = res.cookies["__Host-nexus"]
+            assert cookie["secure"] and cookie["httponly"] and cookie["path"] == "/" and not cookie["domain"]
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_wrong_passwords_make_the_next_ones_wait(unified, no_guesses):
+    async def run():
+        client = await _client(make_server(unified, None))
+        try:
+            for _ in range(7):
+                assert (await client.get("/api/config", headers={"X-Admin-Token": "no"})).status == 401
+            assert no_guesses == [0.5, 1, 2, 4, 8, 10]
+            assert (await client.post("/api/login", json={"password": "s3cret"})).status == 200  # late, never locked out
+            assert (await client.get("/api/config", headers=TOKEN)).status == 200
+            assert len(no_guesses) == 7
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+# ---- Characters and quotas
+
+def test_a_character_brings_its_voice_and_keeps_the_chosen_one(board_server):
+    async def run():
+        client = await _client(board_server)
+
+        async def post(path, body):
+            res = await client.post(path, json=body, headers=TOKEN)
+            return res.status
+
+        try:
+            assert await post("/api/characters", {"id": "socrate"}) == 200
+            assert board_server.config["prompt"].startswith("Sei Socrate") and board_server.config["TTS"]["EdgeTTS"] == {
+                "voice": "it-IT-DiegoNeural", "pitch": -8, "rate": -8}
+            assert await post("/api/characters", {"voice": "it-IT-ElsaNeural", "pitch": 3}) == 200
+            assert await post("/api/characters", {"id": "jarvis"}) == 200
+            assert board_server.config["TTS"]["EdgeTTS"]["voice"] == "en-US-AndrewMultilingualNeural"
+            text = next(c["prompt"] for c in (await (await client.get("/api/characters", headers=TOKEN)).json())["characters"]
+                        if c["id"] == "socrate")
+            assert await post("/api/prompt", {"prompt": text}) == 200  # the present page chooses by text
+            assert board_server.config["TTS"]["EdgeTTS"] == {"voice": "it-IT-ElsaNeural", "pitch": 3, "rate": -8}
+            for wrong in ({"id": "dante"}, {"voice": "<script>"}, {"pitch": "alto"}, {"voice": None}):
+                assert await post("/api/characters", wrong) == 400
+            assert await post("/api/prompt", {"prompt": "Sei Dante."}) == 200
+            now = await (await client.get("/api/characters", headers=TOKEN)).json()
+            assert (now["current"], now["custom"]) == ("base", True)
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert "socrate" in open("data/console.yaml", encoding="utf-8").read()
+
+
+def test_quota_shows_only_what_the_services_say(unified, monkeypatch):
+    import httpx
+    from core import quota
+
+    monkeypatch.setattr(quota, "_seen", {})
+    server = make_server(unified, None, {
+        "server": {}, "selected_module": {"LLM": "G", "ASR": "A"},
+        "LLM": {"G": {"model_name": "gemini", "base_url": "https://generativelanguage.googleapis.com/x",
+                      "backup": {"model_name": "oss", "base_url": "https://api.groq.com/openai/v1"}}},
+        "ASR": {"A": {"model_name": "whisper", "base_url": "https://api.groq.com/x", "backup_models": ["turbo"]}},
+    })
+    refusal = [{"error": {"code": 429, "message": "Quota exceeded", "details": [
+        {"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quotaValue": "500"}]},
+        {"retryDelay": "31s"}]}}]
+
+    def answer(request):
+        if b"gemini" in request.content:
+            return httpx.Response(429, json=refusal)
+        return httpx.Response(200, headers={
+            "x-ratelimit-limit-requests": "1000", "x-ratelimit-remaining-requests": "998",
+            "x-ratelimit-reset-requests": "2m59.56s", "x-ratelimit-limit-tokens": "8000",
+            "x-ratelimit-remaining-tokens": "non lo so"}, content=(piece for piece in [b"data: piece\n\n"]))
+
+    # Without conftest's send, which refuses the network
+    client = httpx.Client(transport=httpx.MockTransport(answer), event_hooks={"response": [quota.httpx_hook]})
+    for model in ("gemini", "oss"):
+        request = client.build_request("POST", "https://x/", json={"model": model})
+        response = client._send_handling_auth(request, auth=httpx.Auth(), follow_redirects=False, history=[])
+        assert model == "gemini" or not response.is_stream_consumed  # the answer still belongs to the provider
+
+    async def run():
+        web = await _client(server)
+        try:
+            return await (await web.get("/api/quota", headers=TOKEN)).json()
+        finally:
+            await web.close()
+
+    data = asyncio.run(run())
+    models = {m["model"]: m for m in data["models"]}
+    assert list(models) == ["gemini", "oss", "whisper", "turbo"]
+    assert models["turbo"]["count"] == 0 and models["turbo"]["seen_at"] is None and models["turbo"]["requests"] is None
+    gemini, oss = models["gemini"], models["oss"]
+    assert (gemini["service"], gemini["count"], gemini["requests"]) == ("gemini", 1, None)
+    assert (gemini["refused"]["period"], gemini["refused"]["limit"], gemini["refused"]["retry_after"]) == ("day", 500, "31s")
+    assert (oss["service"], oss["requests"]["limit"], oss["requests"]["remaining"], oss["tokens"]) == ("groq", 1000, 998, None)
+    assert 178 <= oss["requests"]["reset_at"] - oss["seen_at"] <= 181
+    assert data["server"]["memory_bytes"] > 0 and data["server"]["files_bytes"] > 0

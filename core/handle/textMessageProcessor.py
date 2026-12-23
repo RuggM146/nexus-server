@@ -24,8 +24,9 @@ class TextMessageProcessor:
             if isinstance(msg_json, dict):
                 message_type = msg_json.get("type")
 
-                # 记录日志
-                conn.logger.bind(tag=TAG).info(f"收到{message_type}消息：{message}")
+                # 记录日志; the answers of the board's tools can hold the user's memories
+                conn.logger.bind(tag=TAG).info(
+                    f"收到{message_type}消息：{'...' if message_type == 'mcp' else message}")
 
                 # 获取并执行处理器
                 handler = self.registry.get_handler(message_type)

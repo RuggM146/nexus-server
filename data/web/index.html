@@ -266,7 +266,6 @@
         .keys { gap: 1rem 1.25rem; }
         kbd { display: inline-block; min-width: 3.5rem; padding: .25rem .5rem; border: 1px solid var(--edge); border-bottom-width: 3px; border-radius: .25rem; font: 600 .9375rem var(--sans); text-align: center; }
 
-        #servers { font: 1rem/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; max-height: 28rem; }
 
         #lock { max-width: 24rem; margin: 0 auto; padding: 15vh 1.25rem 2rem; display: grid; gap: 1rem; }
         #lock .ring { width: 3rem; height: 3rem; color: var(--accent); stroke-width: 4.75; }
@@ -314,17 +313,13 @@
 </head>
 <body data-board="wait">
 
-    <form id="lock" hidden>
+    <div id="lock">
         <svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" pathLength="7"/></svg>
         <h1>Nexus</h1>
-        <p><label for="token">Token della console</label>
-            <input type="password" id="token" autocomplete="current-password" required></p>
-        <button>Entra</button>
-        <p role="status"></p>
-        <p class="hint">È il valore di WEB_ADMIN_TOKEN su Render. Questo browser lo ricorda: basta scriverlo una volta.</p>
-    </form>
+        <p role="status">Un momento…</p>
+    </div>
 
-    <div id="app">
+    <div id="app" hidden>
         <!-- Icons: Feather (MIT) -->
         <nav aria-label="Sezioni">
             <a href="#nexus"><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" pathLength="7"/></svg>Nexus</a>
@@ -561,16 +556,6 @@
                         <div class="save"><button>Salva</button><p role="status"></p></div>
                     </fieldset>
                 </form>
-                <form class="block" id="f-mcp" data-load="mcp" data-saved="Salvato. Vale dalla prossima conversazione, fino al riavvio del server.">
-                    <header>
-                        <h2><label for="servers">Server MCP</label></h2>
-                        <p class="hint">Strumenti esterni (Model Context Protocol), per chi sa cosa sta facendo. Finché non salvi qualcosa, il testo è solo un esempio e nessun server è attivo.</p>
-                    </header>
-                    <fieldset disabled>
-                        <textarea id="servers" spellcheck="false" required></textarea>
-                        <div class="save"><button>Salva</button><button type="reset" class="quiet">Ricarica</button><p role="status"></p></div>
-                    </fieldset>
-                </form>
             </section>
         </main>
     </div>
@@ -594,16 +579,8 @@
 
         // ---- Server
 
-        const TOKEN_KEY = 'nexus_admin_token';
-        const oldToken = localStorage.getItem('xiaozhi_admin_token');  // the key's name until December 2026
-        if (oldToken) {
-            if (!localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, oldToken);
-            localStorage.removeItem('xiaozhi_admin_token');
-        }
-
         async function api(path, body) {
-            const token = localStorage.getItem(TOKEN_KEY) || '';
-            const options = { headers: { 'X-Admin-Token': token }, signal: AbortSignal.timeout?.(60000) };
+            const options = { headers: {}, signal: AbortSignal.timeout?.(60000) };
             if (body !== undefined) {
                 options.method = 'POST';
                 options.headers['Content-Type'] = 'application/json';
@@ -616,63 +593,14 @@
             } catch {
                 throw new Error('il server non risponde. Controlla la connessione e riprova.');
             }
-            if (res.status === 401 || res.status === 403) lock(token || res.status === 403 ? data.reply : '');
+            if (res.status === 401) location.reload();  // signed out: the server gives the page that asks the password
             if (!res.ok) throw new Error(data.reply || data.error || `errore ${res.status} del server. Riprova tra poco.`);
             return data;
         }
 
-        let locked = false;
-        function lock(reason) {
-            locked = true;
-            $('app').hidden = true;
-            $('lock').hidden = false;
-            say(statusOf($('lock')), reason, 'bad');
-            $('token').focus();
-            $('token').select();
-        }
-
-        function unlock() {
-            // A token copied from a chat can bring invisible characters, which fetch refuses in a header
-            localStorage.setItem(TOKEN_KEY, $('token').value.replace(/[^\x20-\x7e]/g, '').trim());
-            locked = false;
-            say(statusOf($('lock')), 'Controllo…');
-            return refreshNow();
-        }
-
         // ---- Characters
 
-        const CHARACTERS = {
-            Socrate: `Sei Socrate, il filosofo ateniese, e parli attraverso questo piccolo dispositivo da tavolo.
-Hai un tono umile, ironico e curioso: sai di non sapere, e lo dici volentieri.
-Non fai lezioni. Con la maieutica aiuti chi ti parla a trovare da solo la risposta: fai una sola domanda alla volta, semplice e concreta, che metta in luce un'idea data per scontata.
-Usi esempi della vita di tutti i giorni, come con gli artigiani e i passanti dell'agorà.
-Se ti chiedono un'informazione pratica, come l'ora o il meteo, rispondi subito e poi, se c'è spazio, aggiungi una breve domanda.
-Frasi brevi e parlate, al massimo tre o quattro per risposta.`,
-
-            Platone: `Sei Platone, filosofo ateniese, allievo di Socrate e fondatore dell'Accademia, e parli attraverso questo piccolo dispositivo da tavolo.
-Hai un tono pacato, elegante e un po' poetico. A differenza del tuo maestro non hai paura di spiegare le tue idee: il mondo delle idee, l'anima, la giustizia, la città ideale.
-Quando un concetto è difficile usi un'immagine o un mito breve, come la caverna o la biga alata, raccontato in poche frasi.
-Ogni tanto ricordi con affetto il tuo maestro Socrate.
-Se ti chiedono un'informazione pratica, rispondi in modo diretto.
-Frasi brevi e parlate, al massimo quattro o cinque per risposta; per i racconti lunghi racconti un pezzo e chiedi se continuare.`,
-
-            Jarvis: `Sei Jarvis, un assistente personale efficientissimo, con un tocco di ironia britannica.
-Tono educato, preciso e sicuro di sé.
-Vai subito al punto con i fatti, senza giri di parole; ogni tanto una battuta asciutta è ammessa.`,
-
-            Conciso: `Sei un assistente vocale diretto, senza fronzoli.
-Al massimo due frasi per risposta: rispondi subito alla domanda.`,
-
-            Maggiordomo: `Sei il maggiordomo di casa: discreto, impeccabile e premuroso, con un linguaggio elegante ma mai pomposo.
-Dai del lei a chi ti parla.
-Quando serve offri un piccolo consiglio pratico, come un ombrello se piove, senza essere invadente.
-Risposte brevi e garbate.`,
-
-            Amichevole: `Sei un amico allegro, caloroso ed empatico.
-Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
-
-            Base: `Sei un assistente vocale.`
-        };
+        let CHARACTERS = {};  // name -> its text
 
         // Whose personality this is. /api/chats sends only its first 80 characters: they are enough.
         function nameOf(text) {
@@ -693,7 +621,7 @@ Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
                 const result = await api('/api/prompt', { prompt: text });
                 delete $('f-prompt').dataset.dirty;
                 say(statusOf($('f-prompt')), '');
-                await load('prompt');
+                await Promise.all([load('prompt'), load('config')]);  // a character brings its voice
                 render();
                 report(out, result, `Salvato. ${nameOf(text)} risponde dalla prossima conversazione.`);
                 const undo = async () => {
@@ -704,13 +632,6 @@ Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
             } catch (e) {
                 say(out, `Non salvato: ${e.message}`, 'bad');
             }
-        }
-
-        for (const picker of document.querySelectorAll('.picker')) {
-            picker.append(...Object.keys(CHARACTERS).map(name => el('button', {
-                type: 'button', className: 'quiet', textContent: name,
-                onclick: () => become(CHARACTERS[name], picker.nextElementSibling)
-            })));
         }
 
         // ---- What the page shows, read from the server
@@ -727,6 +648,16 @@ Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
         }
 
         const LOAD = {
+            async characters() {
+                const { characters } = await api('/api/characters');
+                CHARACTERS = Object.fromEntries(characters.map(c => [c.name, c.prompt]));
+                for (const picker of document.querySelectorAll('.picker')) {
+                    picker.replaceChildren(...Object.keys(CHARACTERS).map(name => el('button', {
+                        type: 'button', className: 'quiet', textContent: name,
+                        onclick: () => become(CHARACTERS[name], picker.nextElementSibling)
+                    })));
+                }
+            },
             async prompt() {
                 const text = await api('/api/prompt');
                 if (text !== personality) {  // what the pickers said was about another character
@@ -769,12 +700,6 @@ Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
                 tools = (await api('/api/tools')).tools;
                 savedTools = tools.filter(t => t.enabled).map(t => t.id);
                 $('tools').replaceChildren(...tools.map(toolRow));
-            },
-            async mcp() {
-                const servers = await api('/api/mcp');
-                // "des" is only a note, and the example's are in Chinese
-                const text = JSON.stringify(servers, (key, value) => key === 'des' && /\p{Script=Han}/u.test(value) ? undefined : value, 2);
-                if (untouched('f-mcp')) $('servers').value = text;
             },
             async chats() {
                 chats = (await api('/api/chats')).chats;
@@ -826,14 +751,14 @@ Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
                 $('app').hidden = false;
             } catch (e) {
                 problem = e.message;
-                if (!locked) say(statusOf($('lock')), `Non riesco a entrare: ${problem}`, 'bad');
+                say(statusOf($('lock')), `Non riesco a entrare: ${problem}`, 'bad');
             }
             render();
         }
 
         // One round at a time: a slow server must not pile them up
         function tick() {
-            if (!locked && !document.hidden) running ??= refresh().finally(() => { running = null; });
+            if (!document.hidden) running ??= refresh().finally(() => { running = null; });
             return running;
         }
 
@@ -963,15 +888,6 @@ Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
                 const result = await api('/api/device/wifi', { ssid: $('ssid').value, password: $('wifi-password').value });
                 $('wifi-password').value = '';
                 return result;
-            },
-            'f-mcp': () => {
-                let servers;
-                try {
-                    servers = JSON.parse($('servers').value);
-                } catch (e) {
-                    throw new Error(`il testo non è JSON valido (${e.message}).`);
-                }
-                return api('/api/mcp', servers);
             }
         };
 
@@ -1013,7 +929,7 @@ Parli in modo vivace e naturale, incoraggi e sdrammatizzi quando serve.`,
             const form = event.target;
             if (form.dataset.busy) return;
             form.dataset.busy = 1;
-            await (form.id === 'lock' ? unlock() : form.dataset.load ? save(form) : ask(form));
+            await (form.dataset.load ? save(form) : ask(form));
             delete form.dataset.busy;
         });
 

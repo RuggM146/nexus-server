@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Entra</title>
+    <style>
+        :root { color-scheme: light dark; }
+        body { margin: 0; font: 1.0625rem/1.5 system-ui, "Segoe UI", Roboto, Arial, sans-serif; }
+        form { max-width: 20rem; margin: 0 auto; padding: 25vh 1.25rem 2rem; display: grid; gap: .75rem; }
+        input, button { font: inherit; width: 100%; box-sizing: border-box; min-height: 2.75rem; padding: .5rem .75rem; }
+        p { margin: 0; min-height: 1.5em; }
+    </style>
+</head>
+<body>
+    <form>
+        <label for="password">Password</label>
+        <input type="password" id="password" autocomplete="current-password" required autofocus>
+        <button>Entra</button>
+        <p role="status"></p>
+    </form>
+    <script>
+        const form = document.querySelector('form'), field = document.querySelector('input');
+        const button = document.querySelector('button'), out = document.querySelector('p');
+
+        async function enter(password) {
+            button.disabled = true;
+            out.textContent = 'Controllo…';
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
+                });
+                if (res.ok) return location.reload();
+                const answer = await res.json();
+                out.textContent = answer.reply || answer.error;
+            } catch {
+                out.textContent = 'Il server non risponde: riprova tra poco.';
+            }
+            button.disabled = false;
+            field.select();
+        }
+
+        form.onsubmit = event => {
+            event.preventDefault();
+            enter(field.value);
+        };
+
+        // Until December 2026 the browser kept the password itself: used once for the cookie, then forgotten
+        const old = localStorage.getItem('nexus_admin_token') || localStorage.getItem('xiaozhi_admin_token');
+        localStorage.removeItem('nexus_admin_token');
+        localStorage.removeItem('xiaozhi_admin_token');
+        if (old) enter(old);
+    </script>
+</body>
+</html>
