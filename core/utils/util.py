@@ -2,7 +2,6 @@ import re
 import os
 import json
 import copy
-import wave
 import socket
 import sys
 import asyncio
@@ -476,55 +475,6 @@ def pcm_to_data_stream(raw_data, is_opus=True, callback: Callable[[Any], Any] = 
             # PCM模式,直接输出
             frame_data = chunk if isinstance(chunk, bytes) else bytes(chunk)
             callback(frame_data)
-
-
-def opus_datas_to_wav_bytes(opus_datas, sample_rate=16000, channels=1):
-    """
-    将opus帧列表解码为wav字节流
-    """
-    decoder = opuslib_next.Decoder(sample_rate, channels)
-    try:
-        pcm_datas = []
-
-        frame_duration = 60  # ms
-        frame_size = int(sample_rate * frame_duration / 1000)  # 960
-
-        for opus_frame in opus_datas:
-            # 解码为PCM（返回bytes，2字节/采样点）
-            pcm = decoder.decode(opus_frame, frame_size)
-            pcm_datas.append(pcm)
-
-        pcm_bytes = b"".join(pcm_datas)
-
-        # 写入wav字节流
-        wav_buffer = BytesIO()
-        with wave.open(wav_buffer, "wb") as wf:
-            wf.setnchannels(channels)
-            wf.setsampwidth(2)  # 16bit
-            wf.setframerate(sample_rate)
-            wf.writeframes(pcm_bytes)
-        return wav_buffer.getvalue()
-    finally:
-        if decoder is not None:
-            try:
-                del decoder
-            except Exception:
-                pass
-
-
-def audio_file_to_wav_bytes(audio_file_path, sample_rate=16000):
-    """音频文件直接转目标采样率的 wav 字节流，不经 Opus 编解码，避免有损"""
-    file_type = os.path.splitext(audio_file_path)[1]
-    if file_type:
-        file_type = file_type.lstrip(".")
-    with _ffmpeg_path_override():
-        audio = AudioSegment.from_file(
-            audio_file_path, format=file_type, parameters=["-nostdin"]
-        )
-    audio = audio.set_channels(1).set_frame_rate(sample_rate).set_sample_width(2)
-    buffer = BytesIO()
-    audio.export(buffer, format="wav")
-    return buffer.getvalue()
 
 
 def check_vad_update(before_config, new_config):

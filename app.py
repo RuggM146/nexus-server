@@ -14,7 +14,6 @@ from core.utils.util import get_local_ip
 from core.utils.util import check_ffmpeg_installed
 from core.console_settings import fetch_settings, fetch_until_read
 from core.utils.gc_manager import get_gc_manager
-from core.handle.helloHandle import preheat_wakeup_audio_cache
 
 TAG = __name__
 logger = setup_logging()
@@ -80,9 +79,6 @@ async def main():
 
     # 添加 stdin 监控任务
     stdin_task = asyncio.create_task(monitor_stdin())
-
-    # 预热唤醒词音频编码缓存，让首条连接就命中
-    asyncio.create_task(preheat_wakeup_audio_cache())
 
     settings_task = asyncio.create_task(fetch_until_read(config))  # over at once when GitHub answered
 

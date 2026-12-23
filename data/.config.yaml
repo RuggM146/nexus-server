@@ -54,8 +54,6 @@ Intent:
       - nuova_conversazione
 # Dopo la wake word niente saluto: la scheda deve restare in ascolto della domanda
 enable_greeting: false
-# La risposta in cache è un audio cinese
-enable_wakeup_words_response_cache: false
 
 selected_module:
   VAD: SileroVAD

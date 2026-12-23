@@ -346,8 +346,7 @@ class _Model:
 def conversation(monkeypatch):
     """run(model, scenario, ...) starts a connection without a network and gives what the board received."""
     monkeypatch.setattr(asyncio, "sleep", asyncio.tasks.sleep)  # conftest's does not wait
-    for name in ("portalocker", "cnlunar"):  # not installed for the tests
-        monkeypatch.setitem(sys.modules, name, types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "cnlunar", types.SimpleNamespace())  # not installed for the tests
     monkeypatch.setitem(sys.modules, "core.providers.tools.unified_tool_handler", types.SimpleNamespace(UnifiedToolHandler=None))
     monkeypatch.setitem(sys.modules, "plugins_func.loadplugins", types.SimpleNamespace(auto_import_modules=lambda package: None))
     for name in [n for n in sys.modules if n.startswith(("core.handle", "core.connection", "core.providers.tts.base"))]:
@@ -377,7 +376,7 @@ def conversation(monkeypatch):
 
             vars(conn).update(
                 loop=asyncio.get_running_loop(), executor=connection.ThreadPoolExecutor(5), stop_event=threading.Event(),
-                logger=_Logger(), config={"system_error_response": "Riprova.", "enable_wakeup_words_response_cache": False}, session_id="s", sample_rate=24000,
+                logger=_Logger(), config={"system_error_response": "Riprova."}, session_id="s", sample_rate=24000,
                 websocket=types.SimpleNamespace(send=send), dialogue=connection.Dialogue(), llm=model, memory=None,
                 board=memories and types.SimpleNamespace(memory_prompt=lambda: memories), client_abort=False, aborts=0,
                 client_is_speaking=False, client_listen_mode="auto", client_aec=False, need_bind=False, max_output_size=0,
