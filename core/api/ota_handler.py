@@ -11,6 +11,7 @@ from aiohttp import web
 
 from core.auth import AuthManager
 from core.utils.util import get_local_ip, get_vision_url
+from core import console_settings
 from core.console_settings import board_seen, device_settings_for
 from config.logger import setup_logging
 
@@ -299,7 +300,15 @@ class OTAHandler:
 
             # Nexus: wake word and Wi-Fi chosen in the web console (core/console_settings.py), only for
             # the enrolled board. Anybody else gets the firmware, or 2.10.0 could not update itself.
-            if self.board.verify(request.headers) == "ok":
+            enrolled = self.board.verify(request.headers) == "ok"
+            # A version that did not start there is not sent again, only a newer one. Remembered, in
+            # case the board says it once; over as soon as it runs that version or a later one.
+            failed = data_json.get("update_failed") if isinstance(data_json, dict) else None
+            failed = str(failed or (enrolled and console_settings.board_state["update_failed"]) or "")[:20]
+            if not _is_higher_version(failed, device_version):
+                failed = None
+            if enrolled:
+                console_settings.board_state["update_failed"] = failed
                 return_json["nexus"] = device_settings_for(self.config, device_id)
                 board = data_json.get("board") if isinstance(data_json, dict) else None
                 board_seen(device_version, board.get("sd_songs") if isinstance(board, dict) else None)
@@ -322,7 +331,7 @@ class OTAHandler:
 
                 # candidates are sorted descending by version
                 for ver, fname in candidates:
-                    if _is_higher_version(ver, device_version):
+                    if _is_higher_version(ver, failed or device_version):
                         # build download url (only allow download via our download endpoint)
                         chosen_version = ver
                         # Use get_vision_url to get the base URL and replace the path

@@ -553,7 +553,7 @@ def board_server(unified, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(console_settings, "settings_read", True)
     monkeypatch.setattr(console_settings, "last_device_id", None)
-    monkeypatch.setattr(console_settings, "board_state", {"version": None, "last_seen": None, "sd": None})
+    monkeypatch.setattr(console_settings, "board_state", {"version": None, "last_seen": None, "sd": None, "update_failed": None})
     monkeypatch.setattr(board_link, "POLL_S", 0.2)
     return make_server(unified, SyncGeneratorLLM(["ok"]))
 
@@ -767,6 +767,21 @@ def test_ota_gives_the_firmware_to_all_and_the_settings_only_to_the_board(board_
             assert (await ask(_headers()))["nexus"]["wake_word"]
             assert console_settings.last_device_id == "aa:bb:cc:dd:ee:ff"
             assert "nexus" not in await ask(_headers(OTHER_KEY))
+
+            # 9.0.0 did not start on it: not again, also if it says so only once, but a newer one yes
+            body["update_failed"] = "9.0.0"
+            assert (await ask(_headers()))["firmware"] == {"version": "2.10.0", "url": ""}
+            del body["update_failed"]
+            assert (await ask(_headers()))["firmware"]["url"] == ""
+            assert (await (await client.get("/api/device", headers=TOKEN)).json())["update_failed"] == "9.0.0"
+            assert (await ask({"Device-Id": "another"}))["firmware"]["version"] == "9.0.0"
+            newer = tmp_path / "data" / "bin" / "esp32-s3-audio-board_9.0.1.bin"
+            newer.write_bytes(b"x")
+            board_server.ota_handler._bin_cache["updated_at"] = 0
+            assert (await ask(_headers()))["firmware"]["version"] == "9.0.1"
+            body["application"]["version"] = "9.0.0"  # it runs after all
+            await ask(_headers())
+            assert console_settings.board_state["update_failed"] is None
             assert (await client.options("/xiaozhi/ota/")).status == 405
             for gone in ("/mcp/vision/explain", "/api/mcp"):
                 assert (await client.get(gone, headers=TOKEN)).status == 404

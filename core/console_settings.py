@@ -152,7 +152,8 @@ def italian_phonemes(text: str) -> str:
 # public) until the board it was meant for collects it, then dropped.
 pending_wifi: dict = {}
 last_device_id = None  # board that last checked in: the Wi-Fi goes to it only
-board_state = {"version": None, "last_seen": None, "sd": None}  # what it said then, for the console
+# What it said then, for the console. update_failed: a firmware that did not start on it, so it went back
+board_state = {"version": None, "last_seen": None, "sd": None, "update_failed": None}
 
 # How easily the wake word wakes the board, from 1 (rarely) to 5 (easily), as the board needs it:
 # the lowest score of its general model, in %, and the lowest probability of the model trained
