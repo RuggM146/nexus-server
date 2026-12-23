@@ -786,11 +786,15 @@ def test_an_older_board_hears_nothing_it_does_not_know(board_server, monkeypatch
             assert answer["commands"] == [] and board.summary()["outdated"] is True
             assert await (await client.get("/api/dates", headers=TOKEN)).json() == {"connected": True, "dates": []}
             for path, body in (("/api/reminders", DOC["reminders"][0] | {"id": None}), ("/api/dates", DOC["dates"][0] | {"id": None}),
+                               ("/api/alarms", {"h": 7, "m": 0, "gradual": True}), ("/api/alarms", {"h": 7, "m": 0, "sound": "song"}),
+                               ("/api/restore", {"doc": DOC}),
                                ("/api/sleep", {"action": "stop"}), ("/api/gift", {"confirm": "REGALO", "wifi": True})):
                 res = await client.post(path, json=body, headers=TOKEN)
                 assert res.status == 400 and "firmware 3.1" in (await res.json())["error"]
             assert not board._commands
-            assert (await client.post("/api/memory", json={"text": "Ama il tè"}, headers=TOKEN)).status == 504  # sent as ever
+            for path, body in (("/api/memory", {"text": "Ama il tè"}), ("/api/alarms", {"id": 1, "on": False}),
+                               ("/api/restore", {"doc": {**DOC, "reminders": [], "dates": []}})):
+                assert (await client.post(path, json=body, headers=TOKEN)).status == 504  # sent as ever
         finally:
             await client.close()
 

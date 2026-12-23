@@ -389,6 +389,11 @@ def _needs_31(board: Board):
         raise ValueError("Serve il firmware 3.1.")
 
 
+def _new_alarm(alarm: dict) -> bool:
+    """What an older board would refuse as not valid (a song), or drop without a word (gradual)."""
+    return alarm["gradual"] or alarm["sound"] == "song"
+
+
 # The lists of the document: what makes an item of each, how to call one that is gone, how many fit
 LISTS = {
     "alarms": (_alarm, "Questa sveglia", 10), "memory": (_memory, "Questo ricordo", 40),
@@ -407,6 +412,8 @@ def save_item(part: str, board: Board, data: dict):
     elif len(items) >= most:
         raise ValueError(f"Ce ne stanno al massimo {most}: prima cancella qualcosa.")
     item = make(data)
+    if part == "alarms" and _new_alarm(item):
+        _needs_31(board)
     if part == "reminders" and item["on"] and _is_over(item):
         raise ValueError("Quel momento è già passato: scegli un altro giorno o un'altra ora.")
     return f"{part}.save", item
@@ -425,6 +432,8 @@ def restore(board: Board, data: dict):
         raise ValueError("La copia contiene troppe cose: sveglie, promemoria, ricordi o date.")
     doc = {**{part: [make(item) for item in doc[part]] for part, (make, _, _) in LISTS.items()},
            "night": _night(doc["night"]), "settings": _settings(doc["settings"]) if doc["settings"] else {}}
+    if doc["reminders"] or doc["dates"] or any(map(_new_alarm, doc["alarms"])):
+        _needs_31(board)
     for reminder in doc["reminders"]:
         reminder["on"] = reminder["on"] and not _is_over(reminder)
     if len(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()) > DOC_BYTES:
