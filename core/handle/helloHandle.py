@@ -32,9 +32,6 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
         if features.get("mcp"):
             conn.logger.bind(tag=TAG).debug("客户端支持MCP")
             conn.mcp_client = MCPClient()
-        if features.get("aec"):
-            conn.logger.bind(tag=TAG).debug("客户端启用了服务端AEC")
-            conn.client_aec = True
 
     await conn.websocket.send(json.dumps(conn.welcome_msg))
     await send_colors(conn)

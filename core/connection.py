@@ -9,7 +9,6 @@ import asyncio
 import threading
 import traceback
 import opuslib_next
-import numpy as np
 
 from core.utils.util import (
     extract_json_from_string,
@@ -50,7 +49,6 @@ class ConnectionHandler:
             _llm,
             server=None,
     ):
-        self.common_config = config
         self.config = copy.deepcopy(config)
         self.session_id = str(uuid.uuid4())
         self.logger = setup_logging()
@@ -70,7 +68,6 @@ class ConnectionHandler:
         self.aborts = 0  # how many times the user interrupted
         self.client_is_speaking = False
         self.client_listen_mode = "auto"
-        self.client_aec = False  # 是否启用了服务端AEC
 
         # 线程任务相关
         self.loop = None  # 在 handle_connection 中获取运行中的事件循环
@@ -90,7 +87,6 @@ class ConnectionHandler:
         self.client_audio_buffer = bytearray()
         self.client_have_voice = False
         self.client_voice_window = deque(maxlen=5)
-        self.first_activity_time = 0.0  # 记录首次活动的时间（毫秒）
         self.last_activity_time = 0.0  # 统一的活动时间戳（毫秒）
         self.vad_silence_ms = 0  # silence since the last voice, in audio time
         self.client_voice_stop = False
@@ -109,8 +105,6 @@ class ConnectionHandler:
         # tts相关变量
         self.sentence_id = None
         self.question_time, self.marks = time.monotonic(), {}
-        # 处理TTS响应没有文本返回
-        self.tts_MessageText = ""
 
         self.func_handler = None
 
@@ -118,7 +112,6 @@ class ConnectionHandler:
 
         # 是否在聊天结束后关闭连接
         self.close_after_chat = False
-        self.load_function_plugin = False
         self.intent_type = "nointent"
 
         self.timeout_seconds = (
@@ -129,16 +122,8 @@ class ConnectionHandler:
         # {"mcp":true} 表示启用MCP功能
         self.features = None
 
-        # 标记连接是否来自MQTT
-        self.conn_from_mqtt_gateway = False
-
         # 初始化提示词管理器
         self.prompt_manager = PromptManager(self.config, self.logger)
-
-        # 初始化通话状态
-        self.calling = False
-        # 标记当前是否为来电接听模式
-        self.incoming_call = None
 
     async def handle_connection(self, ws):
         try:
@@ -167,21 +152,11 @@ class ConnectionHandler:
             # 认证通过,继续处理
             self.websocket = ws
 
-            # 检查是否来自MQTT连接
-            request_path = ws.request.path
-            self.conn_from_mqtt_gateway = request_path.endswith("?from=mqtt_gateway")
-            if self.conn_from_mqtt_gateway:
-                self.logger.bind(tag=TAG).info("连接来自:MQTT网关")
-
             # 初始化活动时间戳
-            self.first_activity_time = time.time() * 1000
             self.last_activity_time = time.time() * 1000
 
             # 启动超时检查任务
             self.timeout_task = asyncio.create_task(self._check_timeout())
-
-            # 启动AEC缓存清理任务
-            self._aec_cache_cleanup_task = asyncio.create_task(self._check_aec_cache_expiry())
 
             # Copia: la hello del dispositivo non deve modificare la config condivisa tra connessioni
             self.welcome_msg = copy.deepcopy(self.config["xiaozhi"])
@@ -215,163 +190,10 @@ class ConnectionHandler:
             if self.vad is None or self.asr is None:
                 return
 
-            # 处理来自MQTT网关的音频包
-            if self.conn_from_mqtt_gateway and len(message) >= 16:
-                handled = await self._process_mqtt_audio_message(message)
-                if handled:
-                    return
-
             # 入口处直接解码PCM，避免VAD和ASR重复解码
             pcm_frame = self._decode_opus_packet(message)
             if pcm_frame:
                 self.asr_audio_queue.put(pcm_frame)
-
-    async def _process_mqtt_audio_message(self, message):
-        """
-        处理来自MQTT网关的音频消息，解析16字节头部并提取音频数据，在入队前进行AEC处理
-
-        Args:
-            message: 包含头部的音频消息
-
-        Returns:
-            bool: 是否成功处理了消息
-        """
-        try:
-            # 解析timestamp
-            timestamp = int.from_bytes(message[8:12], "big")
-
-            audio_data = message[16:]
-            # 入口直接解码PCM
-            pcm_frame = self._decode_opus_packet(audio_data)
-            if not pcm_frame:
-                return True
-
-            # AEC处理：如果timestamp>0且启用了AEC
-            if timestamp > 0 and self.client_aec:
-                pcm_frame = self._apply_aec(timestamp, pcm_frame)
-
-            self.asr_audio_queue.put(pcm_frame)
-            return True
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"解析WebSocket音频包失败: {e}")
-
-        # 处理失败，返回False表示需要继续处理
-        return False
-
-    def _apply_aec(self, timestamp: int, pcm_frame: bytes) -> bytes:
-        """应用AEC处理 - 综合算法：互相关延迟估计 + Wiener滤波 + 频谱减法"""
-        try:
-            if not pcm_frame or len(pcm_frame) == 0:
-                return pcm_frame
-
-            if not hasattr(self, "aec_audio_cache") or not self.aec_audio_cache:
-                return pcm_frame
-
-            mic_audio = np.frombuffer(pcm_frame, dtype=np.int16).astype(np.float32)
-            mic_rms = np.sqrt(np.mean(mic_audio ** 2))
-
-            if mic_rms < 100:
-                return pcm_frame
-
-            sorted_timestamps = sorted(self.aec_audio_cache.keys())
-            if len(sorted_timestamps) < 2:
-                return pcm_frame
-
-            # ========== 匹配参考帧（对数功率谱匹配） ==========
-            n = len(mic_audio)
-
-            # 找最接近的timestamp作为起点
-            closest_idx = min(range(len(sorted_timestamps)), key=lambda i: abs(sorted_timestamps[i] - timestamp))
-
-            # 预计算 mic_audio 的对数功率谱（循环内共用，避免重复FFT）
-            mic_window = np.hanning(n)
-            mic_fft = np.fft.rfft(mic_audio * mic_window)
-            mic_psd = np.abs(mic_fft) ** 2
-            mic_log_psd = 10 * np.log10(mic_psd + 1e-8)
-            mic_P_xx = np.dot(mic_log_psd, mic_log_psd)
-
-            # 用对数功率谱匹配找最佳帧：前后各找2帧
-            best_corr = -1
-            best_ref_idx = closest_idx
-            best_ref_rms = 0.0
-
-            for offset in range(-2, 3):  # T-2, T-1, T, T+1, T+2
-                test_idx = closest_idx + offset
-                if test_idx < 0 or test_idx >= len(sorted_timestamps):
-                    continue
-                test_ts = sorted_timestamps[test_idx]
-                test_ref = np.frombuffer(self.aec_audio_cache[test_ts], dtype=np.int16).astype(np.float32)
-                test_ref_rms = np.sqrt(np.mean(test_ref ** 2))
-                if test_ref_rms < 50:
-                    continue
-
-                # 对数功率谱相关性
-                test_window = np.hanning(len(test_ref))
-                test_fft = np.fft.rfft(test_ref * test_window)
-                test_psd = np.abs(test_fft) ** 2
-                test_log_psd = 10 * np.log10(test_psd + 1e-8)
-                P_xy = np.dot(mic_log_psd, test_log_psd)
-                P_yy = np.dot(test_log_psd, test_log_psd)
-                corr = abs(P_xy) / (np.sqrt(mic_P_xx) * np.sqrt(P_yy) + 1e-8)
-
-                if corr > best_corr:
-                    best_corr = corr
-                    best_ref_idx = test_idx
-                    best_ref_rms = test_ref_rms
-
-            best_ts = sorted_timestamps[best_ref_idx]
-            best_ref = np.frombuffer(self.aec_audio_cache[best_ts], dtype=np.int16).astype(np.float32)
-            ref_rms = best_ref_rms
-
-            if ref_rms < 50:
-                return pcm_frame
-
-            # 对齐参考信号（直接截取相同长度）
-            aligned_ref = best_ref[:n]
-            if len(aligned_ref) < n:
-                aligned_ref = np.pad(aligned_ref, (0, n - len(aligned_ref)))
-
-            # ========== 频域 AEC 处理（谱减法） ==========
-            # 时域信号经过声学路径后相位失真，导致时域相关性低且P_xy正负不定
-            # 频域幅度谱不受相位影响，对数功率谱相关性稳定在0.97+
-            # 公式：result_mag = max(|mic_fft| - |ref_fft| * scale * coef, 0)
-
-            mic_mag = np.abs(mic_fft)
-            mic_phase = np.angle(mic_fft)
-            ref_fft = np.fft.rfft(aligned_ref * np.hanning(n))
-            ref_mag = np.abs(ref_fft)
-
-            # 频域计算回声比例 scale
-            scale = np.sum(mic_mag * ref_mag) / (np.dot(ref_mag, ref_mag) + 1e-8)
-
-            # 自适应系数：根据scale和coh动态调整
-            # scale大（回声强）-> coef大；coh高（匹配准）-> coef大
-            raw_coef = 1.0 + scale * 3 + (best_corr - 0.97) * 30
-            coef = max(0.5, min(3.0, raw_coef))
-
-            # 谱减法（过减 + 半波整流）
-            echo_mag = ref_mag * scale * coef
-            result_mag = np.maximum(mic_mag - echo_mag * 1.5, mic_mag * 0.1)
-
-            # 保留相位重建信号
-            result_fft = result_mag * np.exp(1j * mic_phase)
-            output = np.fft.irfft(result_fft, n)
-
-            # 高置信度是纯回声时，再压一下确保VAD检测不到
-            if best_corr >= 0.97 and ref_rms > 500:
-                output = output * 0.3
-
-            # 后处理：限幅
-            output = np.clip(output, -32768, 32767)
-
-            # 转换为bytes
-            result = output.astype(np.int16).tobytes()
-
-            return result
-
-        except Exception as e:
-            self.logger.bind(tag=TAG).warning(f"[AEC] 处理失败: {e}")
-            return pcm_frame
 
     def _decode_opus_packet(self, opus_packet: bytes) -> bytes:
         """
@@ -480,8 +302,6 @@ class ConnectionHandler:
         self.intent_type = self.config["Intent"][
             self.config["selected_module"]["Intent"]
         ]["type"]
-        if self.intent_type == "function_call":
-            self.load_function_plugin = True
 
         """加载统一工具处理器"""
         self.func_handler = UnifiedToolHandler(self)
@@ -839,112 +659,28 @@ class ConnectionHandler:
         try:
             saved = save_dialogue(self.device_id, self.config.get("prompt"), self.dialogue)
             self.logger.bind(tag=TAG).info(f"Chat saved for {self.device_id}: {saved} messages")
-            # 清理 VAD 连接资源
-            if (
-                    hasattr(self, "vad")
-                    and self.vad
-                    and hasattr(self.vad, "release_conn_resources")
-            ):
+            if self.vad:
                 self.vad.release_conn_resources(self)
-
-            # 清理opus解码器
-            if hasattr(self, "_connection_opus_decoder"):
-                try:
-                    delattr(self, "_connection_opus_decoder")
-                except Exception:
-                    pass
-
-            # 清理音频缓冲区
-            if hasattr(self, "audio_buffer"):
-                self.audio_buffer.clear()
-
-            # 取消超时任务
-            if self.timeout_task and not self.timeout_task.done():
-                self.timeout_task.cancel()
-                try:
-                    await self.timeout_task
-                except asyncio.CancelledError:
-                    pass
-                self.timeout_task = None
-
-            # 取消AEC缓存清理任务
-            if hasattr(self, "_aec_cache_cleanup_task") and self._aec_cache_cleanup_task and not self._aec_cache_cleanup_task.done():
-                self._aec_cache_cleanup_task.cancel()
-                try:
-                    await self._aec_cache_cleanup_task
-                except asyncio.CancelledError:
-                    pass
-                self._aec_cache_cleanup_task = None
-
-            # 清理AEC缓存
-            if hasattr(self, "aec_audio_cache"):
-                self.aec_audio_cache.clear()
-                self.aec_audio_cache_time.clear()
-
-            # 触发停止事件
-            if self.stop_event:
-                self.stop_event.set()
-
-            # 清空任务队列
+            self.stop_event.set()
+            if self.timeout_task and self.timeout_task is not asyncio.current_task():
+                self.timeout_task.cancel()  # not the one that is closing an idle connection
             self.clear_queues()
-
-            # 关闭WebSocket连接
-            try:
-                if ws:
-                    # 安全地检查WebSocket状态并关闭
-                    try:
-                        if hasattr(ws, "closed") and not ws.closed:
-                            await ws.close()
-                        elif hasattr(ws, "state") and ws.state.name != "CLOSED":
-                            await ws.close()
-                        else:
-                            # 如果没有closed属性，直接尝试关闭
-                            await ws.close()
-                    except Exception:
-                        # 如果关闭失败，忽略错误
-                        pass
-                elif self.websocket:
-                    try:
-                        if (
-                                hasattr(self.websocket, "closed")
-                                and not self.websocket.closed
-                        ):
-                            await self.websocket.close()
-                        elif (
-                                hasattr(self.websocket, "state")
-                                and self.websocket.state.name != "CLOSED"
-                        ):
-                            await self.websocket.close()
-                        else:
-                            # 如果没有closed属性，直接尝试关闭
-                            await self.websocket.close()
-                    except Exception:
-                        # 如果关闭失败，忽略错误
-                        pass
-            except Exception as ws_error:
-                self.logger.bind(tag=TAG).error(f"关闭WebSocket连接时出错: {ws_error}")
 
             if self.tts:
                 await self.tts.close()
             if self.asr:
                 await self.asr.close()
-
-            # 最后关闭线程池（避免阻塞）
             if self.executor:
-                try:
-                    self.executor.shutdown(wait=False)
-                except Exception as executor_error:
-                    self.logger.bind(tag=TAG).error(
-                        f"关闭线程池时出错: {executor_error}"
-                    )
+                self.executor.shutdown(wait=False)
                 self.executor = None
+            # The last: it waits for the board, up to 10 s
+            if ws or self.websocket:
+                await (ws or self.websocket).close()
             self.logger.bind(tag=TAG).info("连接资源已释放")
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"关闭连接时出错: {e}")
         finally:
-            # 确保停止事件被设置
-            if self.stop_event:
-                self.stop_event.set()
+            self.stop_event.set()
 
     def clear_queues(self):
         """清空所有任务队列"""
@@ -993,17 +729,6 @@ class ConnectionHandler:
 
         self.logger.bind(tag=TAG).debug("All audio states reset.")
 
-    def chat_and_close(self, text):
-        """Chat with the user and then close the connection"""
-        try:
-            # Use the existing chat method
-            self.chat(text)
-
-            # After chat is complete, close the connection
-            self.close_after_chat = True
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"Chat and close error: {str(e)}")
-
     async def _check_timeout(self):
         """检查连接超时"""
         try:
@@ -1015,15 +740,7 @@ class ConnectionHandler:
                     if current_time - last_activity_time > self.timeout_seconds * 1000:
                         if not self.stop_event.is_set():
                             self.logger.bind(tag=TAG).info("连接超时，准备关闭")
-                            # 设置停止事件，防止重复处理
-                            self.stop_event.set()
-                            # 使用 try-except 包装关闭操作，确保不会因为异常而阻塞
-                            try:
-                                await self.close(self.websocket)
-                            except Exception as close_error:
-                                self.logger.bind(tag=TAG).error(
-                                    f"超时关闭连接时出错: {close_error}"
-                                )
+                            await self.close(self.websocket)
                         break
                 # 每10秒检查一次，避免过于频繁
                 await asyncio.sleep(10)
@@ -1031,26 +748,6 @@ class ConnectionHandler:
             self.logger.bind(tag=TAG).error(f"超时检查任务出错: {e}")
         finally:
             self.logger.bind(tag=TAG).info("超时检查任务已退出")
-
-    async def _check_aec_cache_expiry(self):
-        """定期清理过期的AEC缓存"""
-        try:
-            while not self.stop_event.is_set():
-                if hasattr(self, "aec_audio_cache") and self.aec_audio_cache:
-                    current_time = time.time()
-                    expired_keys = [
-                        ts for ts, cache_time in list(self.aec_audio_cache_time.items())
-                        if current_time - cache_time > 120  # 2分钟过期
-                    ]
-                    for ts in expired_keys:
-                        self.aec_audio_cache.pop(ts, None)
-                        self.aec_audio_cache_time.pop(ts, None)
-                    if expired_keys:
-                        self.logger.bind(tag=TAG).debug(f"[AEC] 清理过期缓存 {len(expired_keys)} 条")
-                # 每30秒检查一次
-                await asyncio.sleep(30)
-        except Exception as e:
-            self.logger.bind(tag=TAG).error(f"AEC缓存清理任务出错: {e}")
 
     def _merge_tool_calls(self, tool_calls_list, tools_call):
         """Adds the pieces of the calls (OpenAI's format) to those already received."""

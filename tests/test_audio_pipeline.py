@@ -428,9 +428,9 @@ def conversation(monkeypatch):
                 logger=_Logger(), config={"system_error_response": "Riprova."}, session_id="s", sample_rate=24000,
                 websocket=types.SimpleNamespace(send=send), dialogue=connection.Dialogue(), llm=model, memory=None,
                 board=memories and types.SimpleNamespace(memory_prompt=lambda: memories), client_abort=False, aborts=0,
-                client_is_speaking=False, client_listen_mode="auto", client_aec=False,
+                client_is_speaking=False, client_listen_mode="auto",
                 sentence_id=None, intent_type="function_call",
-                features={"emoji": False}, conn_from_mqtt_gateway=False, calling=False,
+                features={"emoji": False},
                 close_after_chat=False,
                 cmd_exit=[], last_activity_time=0, headers={}, question_time=0, marks={},
                 func_handler=types.SimpleNamespace(get_functions=lambda: [], handle_llm_function_call=call),
@@ -492,6 +492,25 @@ def test_a_question_after_an_interruption_gets_its_answer(conversation):
     conn = conversation(model, scenario)
     assert _said(conn) == "B" and len(_stops(conn)) == 2
     assert [m.content for m in conn.dialogue.dialogue[1:]] == ["Prima?", "Seconda?", "Buono."]
+
+
+def test_a_silent_connection_is_closed_with_everything_it_holds(conversation):
+    async def scenario(conn):
+        closed = []
+
+        async def close(name):
+            closed.append(name)
+
+        conn.websocket.close = lambda: close("websocket")
+        conn.asr = types.SimpleNamespace(close=lambda: close("asr"))
+        conn.vad, conn.device_id, conn.timeout_seconds, conn.last_activity_time = None, None, 1, 1.0
+        executor = conn.executor
+        conn.timeout_task = asyncio.create_task(conn._check_timeout())
+        await conn.timeout_task
+        assert closed == ["asr", "websocket"] and conn.executor is None and conn.stop_event.is_set()
+        conn.executor = executor  # for the fixture
+
+    conversation(_Model(), scenario)
 
 
 def test_an_interruption_before_the_model_is_asked(conversation):
