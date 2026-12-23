@@ -37,7 +37,7 @@ def handle_exit_intent(conn: "ConnectionHandler", say_goodbye: str | None = None
             say_goodbye = "A presto!"
         if not conn.close_after_chat:
             conn.close_after_chat = True
-        logger.bind(tag=TAG).info(f"退出意图已处理:{say_goodbye}")
+        logger.bind(tag=TAG).info("退出意图已处理")
         return ActionResponse(
             action=Action.RESPONSE, result="退出意图已处理", response=say_goodbye
         )

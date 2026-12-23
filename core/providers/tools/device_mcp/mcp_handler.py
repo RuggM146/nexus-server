@@ -266,17 +266,14 @@ async def call_mcp_tool(
         "params": {"name": actual_name, "arguments": arguments},
     }
 
-    # What the user asked to remember stays out of the log
-    private = actual_name.startswith(("self.memory.", "self.alarm.", "self.reminder.", "self.date."))
-    logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}，参数: {'...' if private else args}")
+    # Not the arguments nor the result: they are the user's own things
+    logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}")
     await send_mcp_message(conn, payload)
 
     try:
         # Wait for response or timeout
         raw_result = await asyncio.wait_for(result_future, timeout=timeout)
-        logger.bind(tag=TAG).info(
-            f"客户端mcp工具调用 {actual_name} 成功，原始结果: {'...' if private else raw_result}"
-        )
+        logger.bind(tag=TAG).info(f"客户端mcp工具调用 {actual_name} 成功")
 
         if isinstance(raw_result, dict):
             if raw_result.get("isError") is True:

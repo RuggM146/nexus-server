@@ -624,13 +624,11 @@ def test_what_is_said_stays_out_of_the_log(conversation):
     assert log.lines and "Anna" not in log.lines
 
 
-@pytest.mark.parametrize("name, private", [("self.alarm.set_alarm", True), ("self.memory.add", True),
-                                           ("self.reminder.add", True), ("self.date.add", True), ("self.music.play", False)])
-def test_alarms_and_memories_stay_out_of_the_log(stubs, monkeypatch, name, private):
+def test_what_a_tool_is_asked_stays_out_of_the_log(stubs, monkeypatch):
     from core.providers.tools import unified_tool_manager
     from core.providers.tools.device_mcp import mcp_handler
 
-    log, tool = _KeptLog(), name.replace(".", "_")
+    log, name, tool = _KeptLog(), "self.reminder.add", "self_reminder_add"
     monkeypatch.setattr(mcp_handler, "logger", log)
     monkeypatch.setattr(unified_tool_manager, "setup_logging", lambda: log)
 
@@ -655,7 +653,7 @@ def test_alarms_and_memories_stay_out_of_the_log(stubs, monkeypatch, name, priva
         assert await manager.execute_tool(tool, {"label": "visita"}) == "visita: fatto"
 
     asyncio.run(run())
-    assert name in log.lines and tool in log.lines and ("visita" in log.lines) is not private
+    assert name in log.lines and tool in log.lines and "visita" not in log.lines
 
 
 def test_cut_arguments_go_back_to_the_model_with_the_memories(conversation):
