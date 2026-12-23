@@ -50,6 +50,7 @@
 
         * { box-sizing: border-box; }
         [hidden] { display: none !important; }
+        [data-old] [data-new], body:not([data-old]) .old { display: none; }  /* a board with a firmware before 3.1 */
 
         html {
             -webkit-text-size-adjust: 100%;
@@ -197,7 +198,7 @@
         .block > header > .hint { margin-top: .25rem; }
         .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1.25rem 2rem; }
         .fields .hint { margin-top: .375rem; }
-        fieldset > * + .fields, button + fieldset, .fields + .switch, .fields + [role=status], #quota h3:not(:first-child) { margin-top: 1rem; }
+        fieldset > * + .fields, button + fieldset, .fields + .switch, [data-old] .fields ~ .switch, .fields + [role=status], #quota h3:not(:first-child) { margin-top: 1rem; }
         .ends { display: flex; justify-content: space-between; margin-top: 0 !important; }
         .away { margin-bottom: 1.5rem; padding: .75rem 1rem; border-radius: .25rem; background: var(--tint); }
         .jump { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
@@ -283,6 +284,9 @@
         .days label:has(:checked) { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
         .days label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
         .days input { position: absolute; opacity: 0; }
+        .when { display: grid; grid-template-columns: 5rem minmax(0, 1fr) 6rem; gap: 0 .75rem; }
+        .when .hint { grid-column: 1 / -1; }
+        #f-gift fieldset > * + * { margin-top: 1rem; }
 
         /* Board */
         .facts, .keys { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem 1.5rem; }
@@ -350,6 +354,7 @@
             <a href="#sveglie"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/></svg>Sveglie</a>
             <a href="#musica"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Musica</a>
             <a href="#personaggio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>Personaggio</a>
+            <a href="#memoria" class="rest">Memoria</a>
             <a href="#conversazioni" class="rest">Conversazioni</a>
             <a href="#strumenti" class="rest">Strumenti</a>
             <a href="#impostazioni" class="rest">Impostazioni</a>
@@ -384,7 +389,7 @@
             </section>
 
             <section id="sveglie" hidden>
-                <h1>Sveglie</h1>
+                <h1>Sveglie e promemoria</h1>
                 <p class="lead" id="next-ring"></p>
                 <p class="away" aria-live="polite" hidden></p>
                 <div class="block" id="ringing" hidden>
@@ -417,10 +422,45 @@
                                     <option value="classic">Classico (forte)</option>
                                     <option value="medium">Medio</option>
                                     <option value="soft">Dolce</option>
+                                    <option value="song" id="song-option">Una canzone della microSD</option>
                                 </select></p>
+                            <p id="song-field" hidden><label for="alarm-song">Quale canzone</label>
+                                <input id="alarm-song" class="spoken" maxlength="60" placeholder="Vuoto: una qualsiasi" autocomplete="off" aria-describedby="song-hint">
+                                <span class="hint" id="song-hint">Titolo, cantante o playlist. Se non la trova suona il classico.</span></p>
                         </div>
+                        <label class="switch" data-new><input type="checkbox" role="switch" id="alarm-gradual">Graduale: dieci minuti prima le luci si accendono piano, poi il suono sale da basso</label>
                         <label class="switch"><input type="checkbox" role="switch" id="alarm-morning">Poi chiede se vuoi sapere ora, meteo e notizie</label>
+                        <p class="hint old">Per la sveglia graduale e le canzoni della microSD serve il firmware 3.1.</p>
                         <div class="save"><button>Salva</button><button type="reset" class="quiet" id="alarm-cancel" hidden>Annulla</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <div class="block" id="promemoria" data-load="reminders">
+                    <header>
+                        <h2>I tuoi promemoria</h2>
+                        <p class="hint">All'ora scelta Nexus li dice a voce, invece di suonare. Se in quel momento manca Internet li dice appena torna, entro due ore.</p>
+                    </header>
+                    <div>
+                        <p class="hint old">Serve il firmware 3.1: quando è pronto Nexus si aggiorna da solo.</p>
+                        <fieldset data-live data-new disabled>
+                            <div id="reminders"></div>
+                            <p role="status"></p>
+                        </fieldset>
+                    </div>
+                </div>
+                <form class="block" id="f-reminder" data-load="reminders" data-saved="Salvato: ci pensa Nexus." data-new>
+                    <header><h2 id="reminder-title">Nuovo promemoria</h2><p class="hint">Oppure a voce: «ricordami alle 18 di chiamare la mamma».</p></header>
+                    <fieldset data-live disabled>
+                        <div class="fields">
+                            <p><label for="reminder-text">Che cosa ti ricorda</label><input id="reminder-text" class="spoken" maxlength="160" placeholder="Chiamare la mamma" autocomplete="off" required></p>
+                            <p><label for="reminder-time">Ora</label><input type="time" id="reminder-time" required></p>
+                            <p><label for="reminder-date">Giorno</label><input type="date" id="reminder-date" required></p>
+                            <fieldset class="days" aria-describedby="reminder-days-hint">
+                                <legend>Oppure si ripete</legend>
+                                <div id="reminder-days"></div>
+                                <p class="hint" id="reminder-days-hint">Con uno o più giorni qui, la data non serve.</p>
+                            </fieldset>
+                        </div>
+                        <div class="save"><button>Salva</button><button type="reset" class="quiet" hidden>Annulla</button><p role="status"></p></div>
                     </fieldset>
                 </form>
                 <div class="block">
@@ -469,6 +509,24 @@
                         <div class="save"><button>Suona</button><p role="status"></p></div>
                     </fieldset>
                 </form>
+                <form class="block" id="f-sleep">
+                    <header><h2>Suoni per dormire</h2><p class="hint">Li fa Nexus, senza Internet né microSD, a luci spente. Negli ultimi 5 minuti calano piano fino al silenzio.</p></header>
+                    <div>
+                        <p class="hint old">Serve il firmware 3.1: quando è pronto Nexus si aggiorna da solo.</p>
+                        <fieldset data-live data-new disabled>
+                            <div class="fields">
+                                <p><label for="sleep-sound">Suono</label>
+                                    <select id="sleep-sound">
+                                        <option value="rain">Pioggia</option>
+                                        <option value="waves">Onde</option>
+                                        <option value="noise">Fruscio</option>
+                                    </select></p>
+                                <p><label for="sleep-minutes">Minuti</label><input type="number" id="sleep-minutes" min="5" max="180" value="30" required></p>
+                            </div>
+                            <div class="save"><button>Suona</button><button type="button" class="quiet" id="sleep-stop" hidden>Ferma</button><p id="sleep-now" class="hint"></p><p role="status"></p></div>
+                        </fieldset>
+                    </div>
+                </form>
                 <div class="block">
                     <header><h2><label for="volume">Volume</label></h2><p class="hint">Di Nexus: voce, musica e radio. Come i tasti K1 e K3.</p></header>
                     <fieldset data-live disabled>
@@ -483,7 +541,7 @@
                     </fieldset>
                 </div>
                 <form class="block" id="f-off">
-                    <header><h2><label for="minutes">Spegni tra… minuti</label></h2><p class="hint">Ferma da sola la musica o la radio, per addormentarsi.</p></header>
+                    <header><h2><label for="minutes">Spegni tra… minuti</label></h2><p class="hint">Ferma da sola la musica o la radio.</p></header>
                     <fieldset data-live disabled>
                         <div class="fields"><input type="number" id="minutes" min="1" max="600" value="30" required></div>
                         <div class="save"><button>Imposta</button><button type="button" class="quiet" id="off-now">Ferma adesso</button><button type="button" class="quiet" id="no-off" hidden>Non spegnere più</button><p id="off-in" class="hint"></p></div>
@@ -564,9 +622,76 @@
                 <div id="tools"></div>
             </section>
 
+            <section id="memoria" hidden>
+                <h1>Memoria</h1>
+                <p class="lead">Quello che Nexus sa di te, anche domani. Sta sulla scheda e il server non lo salva; per risponderti lo manda a Google con la tua domanda.</p>
+                <p class="away" aria-live="polite" hidden></p>
+                <div class="block" id="memory-list" data-load="memory">
+                    <header>
+                        <h2>Ricordi</h2>
+                        <p class="hint">Puoi dirglieli a voce: «ricordati che…», «dimentica che…».</p>
+                    </header>
+                    <fieldset data-live disabled>
+                        <div id="memories"></div>
+                        <div class="save"><button type="button" class="quiet" id="forget-all" hidden>Cancella tutti</button><p role="status"></p></div>
+                    </fieldset>
+                </div>
+                <form class="block" id="f-memory" data-load="memory" data-saved="Salvato: se lo ricorda.">
+                    <header>
+                        <h2><label for="memory-text" id="memory-title">Nuovo ricordo</label></h2>
+                        <p class="hint">Una frase breve. Niente password, numeri di carte o documenti, né dati sulla salute.</p>
+                    </header>
+                    <fieldset data-live disabled>
+                        <input id="memory-text" maxlength="200" placeholder="Si chiama Anna e le piace il jazz" autocomplete="off" required>
+                        <div class="save"><button>Salva</button><button type="reset" class="quiet" id="memory-cancel" hidden>Annulla</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <div class="block" id="date" data-load="dates">
+                    <header>
+                        <h2>Compleanni e date</h2>
+                        <p class="hint">Tornano ogni anno. Quelle di oggi Nexus le dice nel buongiorno dopo la sveglia. A voce: «il 24 marzo è il compleanno di Anna».</p>
+                    </header>
+                    <div>
+                        <p class="hint old">Serve il firmware 3.1: quando è pronto Nexus si aggiorna da solo.</p>
+                        <fieldset data-live data-new disabled>
+                            <div id="dates"></div>
+                            <p role="status"></p>
+                        </fieldset>
+                    </div>
+                </div>
+                <form class="block" id="f-date" data-load="dates" data-saved="Salvata: se la ricorda." data-new>
+                    <header><h2 id="date-title">Nuova data</h2></header>
+                    <fieldset data-live disabled>
+                        <div class="fields">
+                            <p><label for="date-name">Che cosa</label><input id="date-name" maxlength="60" placeholder="Compleanno di Anna" autocomplete="off" required></p>
+                            <div class="when">
+                                <p><label for="date-day">Giorno</label><input type="number" id="date-day" min="1" max="31" required></p>
+                                <p><label for="date-month">Mese</label><select id="date-month"></select></p>
+                                <p><label for="date-year">Anno</label><input type="number" id="date-year" min="1900" max="2100" aria-describedby="year-hint"></p>
+                                <p class="hint" id="year-hint">L'anno è facoltativo: con quello di nascita Nexus sa quanti anni compie.</p>
+                            </div>
+                        </div>
+                        <div class="save"><button>Salva</button><button type="reset" class="quiet" hidden>Annulla</button><p role="status"></p></div>
+                    </fieldset>
+                </form>
+                <div class="block" id="copia">
+                    <header>
+                        <h2>Copia di sicurezza</h2>
+                        <p class="hint">Un file con ricordi, date, sveglie, promemoria, notte e impostazioni della scheda. Contiene cose tue: non darlo in giro.</p>
+                    </header>
+                    <div>
+                        <button type="button" class="quiet" id="backup">Scarica la copia</button>
+                        <fieldset data-live disabled>
+                            <div class="fields"><p><label for="restore">Rimetti una copia</label><input type="file" id="restore" accept=".json,application/json"></p></div>
+                        </fieldset>
+                        <p role="status"></p>
+                    </div>
+                </div>
+            </section>
+
             <section id="conversazioni" hidden>
                 <h1>Conversazioni</h1>
-                <p class="lead">Quello che Nexus sente e risponde, appena succede. In fondo c'è <a href="#memoria">quello che ricorda di te</a>.</p>
+                <p class="lead">Quello che Nexus sente e risponde, appena succede. Quello che ricorda di te sta in <a href="#memoria">Memoria</a>.</p>
                 <div class="block">
                     <h2>Dal vivo</h2>
                     <div id="feed" tabindex="0" role="log" aria-label="Conversazione dal vivo"></div>
@@ -591,47 +716,11 @@
                         <div class="save"><button type="button" id="download" class="quiet" disabled>Scarica tutto</button><p role="status"></p></div>
                     </div>
                 </div>
-                <div class="block" id="memoria" data-load="memory">
-                    <header>
-                        <h2>Memoria</h2>
-                        <p class="hint">Quello che Nexus sa di te, anche domani. Puoi dirglielo a voce: «ricordati che…», «dimentica che…». Sta sulla scheda: il server non lo salva.</p>
-                    </header>
-                    <div>
-                        <p class="away" aria-live="polite" hidden></p>
-                        <fieldset data-live disabled>
-                            <div id="memories"></div>
-                            <div class="save"><button type="button" class="quiet" id="forget-all" hidden>Cancella tutti</button><p role="status"></p></div>
-                        </fieldset>
-                    </div>
-                </div>
-                <form class="block" id="f-memory" data-load="memory" data-saved="Salvato: se lo ricorda.">
-                    <header>
-                        <h2><label for="memory-text" id="memory-title">Nuovo ricordo</label></h2>
-                        <p class="hint">Una frase breve. Quando risponde Nexus lo manda a Google con la tua domanda: niente password, numeri di carte o documenti, né dati sulla salute.</p>
-                    </header>
-                    <fieldset data-live disabled>
-                        <input id="memory-text" maxlength="200" placeholder="Si chiama Anna e le piace il jazz" autocomplete="off" required>
-                        <div class="save"><button>Salva</button><button type="reset" class="quiet" id="memory-cancel" hidden>Annulla</button><p role="status"></p></div>
-                    </fieldset>
-                </form>
-                <div class="block" id="copia">
-                    <header>
-                        <h2>Copia di sicurezza</h2>
-                        <p class="hint">Un file con ricordi, sveglie, notte e impostazioni della scheda. Contiene cose tue: non darlo in giro.</p>
-                    </header>
-                    <div>
-                        <button type="button" class="quiet" id="backup">Scarica la copia</button>
-                        <fieldset data-live disabled>
-                            <div class="fields"><p><label for="restore">Rimetti una copia</label><input type="file" id="restore" accept=".json,application/json"></p></div>
-                        </fieldset>
-                        <p role="status"></p>
-                    </div>
-                </div>
             </section>
 
             <section id="impostazioni" hidden>
                 <h1>Impostazioni</h1>
-                <p class="lead jump"><a href="#scheda">Adesso</a><a href="#notte">Notte</a><a href="#risveglio">Risveglio</a><a href="#wifi">Wi-Fi</a><a href="#citta">Città</a><a href="#consumi">Consumi</a><a href="#tasti">Tasti</a><a href="#accesso">Accesso</a><a href="#avanzate">Avanzate</a></p>
+                <p class="lead jump"><a href="#scheda">Adesso</a><a href="#notte">Notte</a><a href="#risveglio">Risveglio</a><a href="#wifi">Wi-Fi</a><a href="#citta">Città</a><a href="#consumi">Consumi</a><a href="#tasti">Tasti</a><a href="#accesso">Accesso</a><a href="#regalo">Regalo</a><a href="#avanzate">Avanzate</a></p>
                 <p class="away" aria-live="polite" hidden></p>
                 <div class="block" id="scheda">
                     <h2>Adesso</h2>
@@ -649,7 +738,7 @@
                 <form class="block" id="f-night" data-load="night" data-saved="Salvato.">
                     <header>
                         <h2 id="notte">Notte</h2>
-                        <p class="hint">Voce e musica più basse, luci smorzate o spente. Sveglie e timer suonano come di giorno. Se alzi il volume con i tasti, resta così fino a fine notte.</p>
+                        <p class="hint">Voce e musica più basse, luci smorzate o spente. Sveglie e timer suonano come di giorno, i promemoria si sentono ma piano. Se alzi il volume con i tasti, resta così fino a fine notte.</p>
                     </header>
                     <fieldset data-live disabled>
                         <label class="switch"><input type="checkbox" role="switch" id="night-on">Modalità notte ogni sera</label>
@@ -755,6 +844,27 @@
                         <p role="status"></p>
                     </div>
                 </div>
+                <details id="regalo">
+                <summary>Prepara il regalo: cancella i tuoi dati per chi lo riceve</summary>
+                <form class="block" id="f-gift">
+                    <header><h2>Prepara il regalo</h2><p class="hint">Poi, alla prima accensione, Nexus si presenta, spiega come collegarlo e chiede il nome.</p></header>
+                    <div>
+                        <p class="hint old">Serve il firmware 3.1: quando è pronto Nexus si aggiorna da solo.</p>
+                        <fieldset data-live data-new disabled>
+                            <p><b>Cancella</b> sveglie, timer, promemoria, ricordi, date, modalità notte, la loro copia sulla microSD e tutte le conversazioni. Non si può annullare: se ti servono, <a href="#copia">scarica prima la copia</a>.</p>
+                            <p><b>Lascia</b> canzoni, personaggio e voce, città, parola di risveglio. Il volume torna al 60%, quello delle sveglie al massimo.</p>
+                            <p id="gift-card" hidden><b>Attento alla microSD:</b> se ci hai messo «nexus.txt», lì c'è scritta la password del tuo Wi-Fi e Nexus non lo tocca. Prima di regalarlo cancella quel file con un computer.</p>
+                            <label class="switch"><input type="checkbox" role="switch" id="gift-wifi" checked>Cancella anche il Wi-Fi di casa</label>
+                            <button type="button" class="quiet" id="gift-start">Prepara il regalo</button>
+                            <div id="gift-sure" hidden>
+                                <div class="fields"><p><label for="gift-word">Per confermare scrivi REGALO</label><input id="gift-word" autocomplete="off" autocapitalize="characters" spellcheck="false"></p></div>
+                                <div class="save"><button>Cancella tutto</button><button type="button" class="quiet" id="gift-back">Annulla</button></div>
+                            </div>
+                            <p role="status"></p>
+                        </fieldset>
+                    </div>
+                </form>
+                </details>
                 <details id="avanzate">
                 <summary>Avanzate: di solito non serve toccarle</summary>
                 <div class="block" id="abbina">
@@ -799,10 +909,10 @@
             <section id="altro" hidden>
                 <h1>Altro</h1>
                 <ul class="more">
+                    <li><a href="#memoria">Memoria <small>Quello che Nexus ricorda di te, compleanni e date, copia di sicurezza</small></a></li>
                     <li><a href="#conversazioni">Conversazioni <small>Quello che vi dite, e l'archivio</small></a></li>
-                    <li><a href="#memoria">Memoria <small>Quello che Nexus ricorda di te, e la copia di sicurezza</small></a></li>
                     <li><a href="#strumenti">Strumenti <small>Che cosa puoi chiedergli: meteo, radio, notizie, giochi…</small></a></li>
-                    <li><a href="#impostazioni">Impostazioni <small>Notte, risveglio, Wi-Fi, città, consumi, tasti, accesso</small></a></li>
+                    <li><a href="#impostazioni">Impostazioni <small>Notte, risveglio, Wi-Fi, città, consumi, tasti, accesso, regalo</small></a></li>
                 </ul>
             </section>
         </main>
@@ -907,9 +1017,9 @@
 
         // ---- What the page shows, read from the server
 
-        let live, device, board, alarms, personality = '', voice = '', tools = [], chats = [];
+        let live, device, board, alarms, reminders, personality = '', voice = '', tools = [], chats = [];
 
-        const BOARD_DOC = ['alarms', 'memory', 'night'];  // kept by the board: null until it has sent its copy
+        const BOARD_DOC = ['alarms', 'reminders', 'memory', 'dates', 'night'];  // kept by the board: null until it has sent its copy
         const EMPTY = 'Si vede quando Nexus si collega.';
 
         const untouched = form => !$(form).dataset.dirty;
@@ -986,6 +1096,19 @@
                 if (!fresh('alarms', alarms)) return;
                 redraw($('alarms'), alarms?.length ? [...alarms].sort((a, b) => a.h * 60 + a.m - b.h * 60 - b.m).map(alarmRow)
                     : [alarms ? 'Nessuna sveglia. Creane una qui sotto, o dillo a Nexus: «svegliami domani alle 7».' : EMPTY]);
+            },
+            async reminders() {
+                reminders = (await api('/api/reminders')).reminders;
+                if (!fresh('reminders', [reminders, today()])) return;
+                const turn = r => (nextTime(r)?.getTime() ?? 1e15) + (r.on ? 0 : 1e15);  // those that are over at the end
+                redraw($('reminders'), reminders?.length ? [...reminders].sort((a, b) => turn(a) - turn(b)).map(reminderRow)
+                    : [reminders ? 'Nessun promemoria. Aggiungine uno qui sotto.' : EMPTY]);
+            },
+            async dates() {
+                const { dates } = await api('/api/dates');
+                if (!fresh('dates', [dates, today()])) return;
+                redraw($('dates'), dates?.length ? dates.map(d => [nextDate(d), d]).sort(([a], [b]) => a - b).map(([at, d]) => dateRow(d, at))
+                    : [dates ? 'Nessuna data. Aggiungine una qui sotto.' : EMPTY]);
             },
             async memory() {
                 const { memory } = await api('/api/memory');
@@ -1095,7 +1218,7 @@
             if (live.active_sessions > 0 && !resting) return ['talking', 'In conversazione', 'qualcuno gli sta parlando'];
             if (board.connected) return ['on', 'Collegato', state.ringing ? 'suona una sveglia'
                 : state.mic_off ? 'microfono spento: si riaccende con il tasto BOOT'
-                : state.music?.playing ? 'suona la musica' : `pronto: di' «${device?.wake_word || 'nexus'}»`];
+                : state.music?.playing ? (state.music.sleep ? 'suona per farti dormire' : 'suona la musica') : `pronto: di' «${device?.wake_word || 'nexus'}»`];
             if (pairing.refused) return ['off', 'Non riconosciuto', 'una scheda ha un\'altra chiave: guarda in Impostazioni, Avanzate'];
             const seen = Math.max(board.seen_at || 0, device?.last_seen || 0);
             if (!seen) return ['off', 'Non ancora collegato', 'il server è ripartito da poco: se Nexus è acceso si fa vivo entro un minuto'];
@@ -1123,6 +1246,8 @@
                 say(note, away);
             }
             for (const part of document.querySelectorAll('[data-live]')) part.disabled = !!away;
+            document.body.toggleAttribute('data-old', !!board?.outdated);
+            $('song-option').disabled = !!board?.outdated;
 
             const state = board?.state || {}, music = state.music || {}, sd = state.sd, settings = board?.settings || {};
             $('fact-mic').textContent = state.mic_off === undefined ? UNKNOWN : state.mic_off ? 'spento, si riaccende con BOOT' : 'acceso';
@@ -1138,11 +1263,14 @@
             const silent = !!sd && sd.songs <= 0;
             $('no-card').hidden = !silent;
             $('player').hidden = $('f-play').hidden = silent;
-            const playing = !!(music.playing || music.paused);
+            $('gift-card').hidden = sd?.songs < 0;  // stays when the board is away, also after the gift
+            const playing = !!(music.playing || music.paused) && !music.sleep;
             $('song').textContent = !playing ? 'Niente musica in questo momento.' : (music.title || 'Musica') + (music.paused ? ' (in pausa)' : '');
             for (const button of document.querySelectorAll('[data-action]')) button.disabled = !playing;
             $('pause').dataset.action = music.paused ? 'resume' : 'pause';
             $('pause').textContent = music.paused ? 'Riprendi' : 'Pausa';
+            $('sleep-stop').hidden = !music.sleep;
+            $('sleep-now').textContent = music.sleep ? `Adesso: ${music.title}${music.paused ? ' (in pausa)' : ''}.` : '';
             $('off-in').textContent = state.stop_in_min ? `Si ferma tra ${count(state.stop_in_min, 'minuto', 'minuti')}.` : '';
             $('no-off').hidden = !state.stop_in_min;
             set('shuffle', music.shuffle);
@@ -1153,9 +1281,10 @@
             set('interrupt', settings.interrupt);
 
             $('ringing').hidden = !(board?.connected && state.ringing);
-            const next = nextRing();
-            $('next-ring').textContent = !alarms ? '' : !next ? 'Nessuna sveglia accesa.'
-                : `La prossima suona ${next.day} alle ${clock(next.alarm)}${next.alarm.label ? `, «${next.alarm.label}»` : ''}.`;
+            const alarm = nextOf(alarms), reminder = nextOf(reminders);
+            $('next-ring').textContent = !alarms ? '' : (!alarm ? 'Nessuna sveglia accesa.'
+                : `La prossima suona ${dayName(alarm.at)} alle ${clock(alarm)}${alarm.label ? `, «${alarm.label}»` : ''}.`)
+                + (reminder ? ` Prossimo promemoria: ${dayName(reminder.at)} alle ${clock(reminder)}, «${reminder.text}».` : '');
             $('pairing').textContent = board ? pairingText(board.pairing) : UNKNOWN;
             showSteps();
         }
@@ -1177,7 +1306,8 @@
             $('state').textContent = state;
             $('seen').textContent = seen;
             $('fact-state').textContent = state;
-            $('fact-version').textContent = device?.version || UNKNOWN;
+            $('fact-version').textContent = (device?.version || UNKNOWN)
+                + (device?.update_failed ? `. La ${device.update_failed} non è partita: Nexus è tornato da solo a questa e aspetta la prossima.` : '');
             $('fact-id').textContent = device?.device_id || UNKNOWN;
             showBoard();
 
@@ -1196,10 +1326,12 @@
             $('sensitivity-now').textContent = step;
             $('sensitivity').setAttribute('aria-valuetext', step);
             $('temperature-now').textContent = Number($('temperature').value).toLocaleString('it');
+            $('song-field').hidden = $('alarm-sound').value !== 'song';
+            $('reminder-date').disabled = daysIn('reminder-days') > 0;
             for (const id of ['volume', 'alarm-volume', 'night-volume']) $(`${id}-now`).textContent = $(id).dataset.known ? `${$(id).value}%` : '';
         }
 
-        // ---- What the board does and keeps: alarms, memories, music, its settings
+        // ---- What the board does and keeps: alarms, reminders, memories, dates, music, its settings
 
         // It answers when Nexus has done it; then the page shows the new state
         async function order(out, path, body, done, ...parts) {
@@ -1253,8 +1385,27 @@
                 const query = $('query').value.trim();
                 return order(statusOf(form), '/api/music', { action: 'play', ...(query && { query }) }, 'Arriva.');
             },
-            'f-off': form => order(statusOf(form), '/api/music', { action: 'stop_in', minutes: Number($('minutes').value) }, 'Impostato.')
+            'f-off': form => order(statusOf(form), '/api/music', { action: 'stop_in', minutes: Number($('minutes').value) }, 'Impostato.'),
+            'f-sleep': form => order(statusOf(form), '/api/sleep', {
+                action: 'play', sound: $('sleep-sound').value, minutes: Number($('sleep-minutes').value)
+            }, 'Buonanotte.'),
+            'f-gift': async form => {
+                const sent = await order(statusOf(form), '/api/gift', { confirm: $('gift-word').value.trim(), wifi: $('gift-wifi').checked },
+                    'Fatto: Nexus spegne le luci e resta muto. Ora spegnilo e rimettilo nella scatola: alla prossima accensione comincia da capo.', ...BOARD_DOC, 'chats');
+                if (sent) giftSure(false);
+            }
         };
+
+        function giftSure(open) {
+            $('gift-sure').hidden = !open;
+            $('gift-start').hidden = open;
+            $('gift-word').value = '';
+            if (open) $('gift-word').focus();
+        }
+
+        $('gift-start').onclick = () => { say(statusOf($('f-gift')), ''); giftSure(true); };
+        $('gift-back').onclick = () => { say(statusOf($('f-gift')), ''); giftSure(false); };
+        $('sleep-stop').onclick = () => order(statusOf($('f-sleep')), '/api/sleep', { action: 'stop' }, 'Fatto.');
 
         const DAYS = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
         const SOUNDS = Object.fromEntries([...$('alarm-sound').options].map(o => [o.value, o.text.split(' (')[0].toLowerCase()]));
@@ -1263,25 +1414,46 @@
         const daysText = days => ({ 0: 'una volta sola', 31: 'dal lunedì al venerdì', 96: 'sabato e domenica', 127: 'tutti i giorni' })[days]
             || DAYS.filter((_, i) => days >> i & 1).map((day, _, all) => all.length === 1 ? `ogni ${day}` : day.slice(0, 3)).join(', ');
 
-        $('days').append(...DAYS.map(day => {
-            const box = el('input', { type: 'checkbox' });
-            box.setAttribute('aria-label', day);
-            return el('label', {}, box, day.slice(0, 3));
-        }));
+        for (const id of ['days', 'reminder-days']) {
+            $(id).append(...DAYS.map(day => {
+                const box = el('input', { type: 'checkbox' });
+                box.setAttribute('aria-label', day);
+                return el('label', {}, box, day.slice(0, 3));
+            }));
+        }
+        const daysIn = id => [...$(id).querySelectorAll('input')].reduce((sum, box, i) => sum + (box.checked << i), 0);
+        const setDays = (id, days) => $(id).querySelectorAll('input').forEach((box, i) => { box.checked = days >> i & 1; });
+        $('date-month').append(...[...Array(12).keys()].map(i => new Option(new Date(2000, i).toLocaleDateString('it', { month: 'long' }), i + 1)));
 
-        // The first alarm to ring, by the clock of this device
-        function nextRing(now = new Date()) {
-            let next;
-            for (const alarm of (alarms || []).filter(a => a.on)) {
-                for (let ahead = 0; ahead < 8; ahead++) {
-                    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ahead, alarm.h, alarm.m);
-                    const weekday = (at.getDay() + 6) % 7;  // 0 = Monday, as in "days"
-                    if (at <= now || (alarm.days && !(alarm.days >> weekday & 1))) continue;
-                    if (!next || at < next.at) next = { at, alarm, day: ['oggi', 'domani'][ahead] || DAYS[weekday] };
-                    break;
-                }
+        // When an alarm or a reminder is next due, by the clock of this device; nothing if its day is over
+        function nextTime({ h, m, days, date }, now = new Date()) {
+            if (date) {
+                const at = new Date(`${date}T${clock({ h, m })}`);
+                return at > now ? at : undefined;
             }
-            return next;
+            for (let ahead = 0; ahead < 8; ahead++) {
+                const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ahead, h, m);
+                const weekday = (at.getDay() + 6) % 7;  // 0 = Monday, as in "days"
+                if (at > now && (!days || days >> weekday & 1)) return at;
+            }
+        }
+
+        const nextOf = items => (items || []).filter(i => i.on).map(i => ({ ...i, at: nextTime(i) }))
+            .filter(i => i.at).sort((a, b) => a.at - b.at)[0];
+
+        const midnight = at => new Date(at.getFullYear(), at.getMonth(), at.getDate());
+        const daysTo = (at, now = new Date()) => Math.round((midnight(at) - midnight(now)) / 864e5);  // rounded: a day can have 23 hours
+        function dayName(at) {
+            const ahead = daysTo(at);
+            return ['oggi', 'domani'][ahead] || (ahead > 0 && ahead < 8 ? DAYS[(at.getDay() + 6) % 7]
+                : at.toLocaleDateString('it', { day: 'numeric', month: 'long', ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }));
+        }
+
+        // The next time a yearly date comes, today included; 29 February is the 28th in the other years
+        function nextDate({ d, m }, now = new Date()) {
+            const on = year => new Date(year, m, 0).getDate() < d ? new Date(year, m, 0) : new Date(year, m - 1, d);
+            const at = on(now.getFullYear());
+            return at < midnight(now) ? on(now.getFullYear() + 1) : at;
         }
 
         const linkButton = (id, text, name, onclick) => {
@@ -1303,7 +1475,8 @@
                 const on = box.checked;
                 if (!await order(out, '/api/alarms', { id: alarm.id, on }, on ? 'Accesa.' : 'Spenta.', 'alarms')) box.checked = alarm.on;
             });
-            const how = [daysText(alarm.days), `suono ${SOUNDS[alarm.sound]}`, alarm.morning && 'poi chiede di ora, meteo e notizie'];
+            const sound = alarm.sound === 'song' ? (alarm.song ? `canzone «${alarm.song}»` : 'una canzone della microSD') : `suono ${SOUNDS[alarm.sound]}`;
+            const how = [daysText(alarm.days), sound, alarm.gradual && 'graduale', alarm.morning && 'poi chiede di ora, meteo e notizie'];
             return el('div', { className: alarm.on ? 'item' : 'item off' }, el('time', { textContent: clock(alarm) }),
                 el('div', {}, alarm.label ? el('p', {}, el('b', { textContent: alarm.label })) : '',
                     el('p', { className: 'hint', textContent: how.filter(Boolean).join(', ') }),
@@ -1312,15 +1485,39 @@
         }
 
         function memoryRow(memory) {
-            const out = statusOf($('memoria'));
+            const out = statusOf($('memory-list'));
             return el('div', { className: 'item' }, el('div', {}, el('p', { textContent: memory.text }),
                 linkButton(`memory-edit-${memory.id}`, 'Modifica', memory.text, () => editMemory(memory)),
                 linkButton(`memory-delete-${memory.id}`, 'Cancella', memory.text, () => remove(out, 'memory', memory, 'Cancellato.'))));
         }
 
+        function reminderRow(reminder) {
+            const { id, text, days, on } = reminder, out = statusOf($('promemoria')), at = nextTime(reminder);
+            const box = at && toggle(`reminder-${id}`, text, on, async () => {
+                const now = box.checked;
+                if (!await order(out, '/api/reminders', { id, on: now }, now ? 'Acceso.' : 'Spento.', 'reminders')) box.checked = on;
+            });
+            const when = days ? daysText(days) : at ? dayName(at) : `passato, ${dayName(new Date(`${reminder.date}T00:00`))}`;
+            return el('div', { className: on && at ? 'item' : 'item off' }, el('time', { textContent: clock(reminder) }),
+                el('div', {}, el('p', {}, el('b', { textContent: text })), el('p', { className: 'hint', textContent: when }),
+                    linkButton(`reminder-edit-${id}`, 'Modifica', text, () => editReminder(reminder)),
+                    linkButton(`reminder-delete-${id}`, 'Cancella', text, () => remove(out, 'reminders', reminder, 'Cancellato.'))), box || '');
+        }
+
+        function dateRow(item, at) {
+            const out = statusOf($('date')), ahead = daysTo(at), years = item.y ? at.getFullYear() - item.y : 0;
+            const when = (['oggi', 'domani'][ahead] || `tra ${ahead} giorni`) + (years > 0 ? `, ${count(years, 'anno', 'anni')}` : '');
+            return el('div', { className: 'item' }, el('time', { textContent: at.toLocaleDateString('it', { day: 'numeric', month: 'short' }) }),
+                el('div', {}, el('p', {}, el('b', { textContent: item.name })), el('p', { className: 'hint', textContent: when }),
+                    linkButton(`date-edit-${item.id}`, 'Modifica', item.name, () => editDate(item)),
+                    linkButton(`date-delete-${item.id}`, 'Cancella', item.name, () => remove(out, 'dates', item, 'Cancellata.'))));
+        }
+
+        const FORM_OF = { alarms: 'f-alarm', reminders: 'f-reminder', memory: 'f-memory', dates: 'f-date' };
+
         async function remove(out, part, { id, ...copy }, done) {
             if (!await order(out, `/api/${part}/delete`, { id }, done, part)) return;
-            const form = part === 'alarms' ? 'f-alarm' : 'f-memory';
+            const form = FORM_OF[part];
             if (Number($(form).dataset.id) === id) EDIT[form]();
             const undo = el('button', {
                 type: 'button', className: 'link', textContent: 'Annulla',
@@ -1339,14 +1536,17 @@
         }
 
         function editAlarm(alarm) {
-            const { h, m, days, label, sound, morning } = { h: 7, m: 0, days: 0, label: '', sound: 'classic', morning: true, ...alarm };
+            const { h, m, days, label, sound, song, gradual, morning } = { h: 7, m: 0, days: 0, label: '', sound: 'classic', song: '', gradual: false, morning: true, ...alarm };
             edit($('f-alarm'), alarm);
             $('alarm-title').textContent = alarm ? `Cambia la sveglia delle ${clock(alarm)}` : 'Nuova sveglia';
             $('alarm-time').value = clock({ h, m });
             $('alarm-label').value = label;
             $('alarm-sound').value = sound;
+            $('alarm-song').value = song;
+            $('alarm-gradual').checked = gradual;
             $('alarm-morning').checked = morning;
-            $('days').querySelectorAll('input').forEach((box, i) => { box.checked = days >> i & 1; });
+            setDays('days', days);
+            showSteps();
             if (alarm) $('alarm-time').focus();
         }
 
@@ -1357,13 +1557,37 @@
             if (memory) $('memory-text').focus();
         }
 
-        const EDIT = { 'f-alarm': editAlarm, 'f-memory': editMemory };
-        editAlarm();
-        editMemory();
+        function editReminder(reminder) {
+            const soon = new Date(Date.now() + 36e5);  // for a new one the next full hour
+            const { text, date, h, m, days } = { text: '', date: '', h: soon.getHours(), m: 0, days: 0, ...reminder };
+            edit($('f-reminder'), reminder);
+            $('reminder-title').textContent = reminder ? 'Cambia il promemoria' : 'Nuovo promemoria';
+            $('reminder-text').value = text;
+            $('reminder-time').value = clock({ h, m });
+            $('reminder-date').min = today();
+            $('reminder-date').value = date || soon.toLocaleDateString('sv');
+            setDays('reminder-days', days);
+            showSteps();
+            if (reminder) $('reminder-text').focus();
+        }
+
+        function editDate(item) {
+            const { name, d, m, y } = { name: '', d: '', m: new Date().getMonth() + 1, y: 0, ...item };
+            edit($('f-date'), item);
+            $('date-title').textContent = item ? 'Cambia la data' : 'Nuova data';
+            $('date-name').value = name;
+            $('date-day').value = d;
+            $('date-month').value = m;
+            $('date-year').value = y || '';
+            if (item) $('date-name').focus();
+        }
+
+        const EDIT = { 'f-alarm': editAlarm, 'f-reminder': editReminder, 'f-memory': editMemory, 'f-date': editDate };
+        for (const start of Object.values(EDIT)) start();
 
         $('forget-all').onclick = () => {
             if (confirm('Cancellare tutti i ricordi? Non si può annullare.')) {
-                order(statusOf($('memoria')), '/api/memory/clear', {}, 'Cancellati tutti.', 'memory');
+                order(statusOf($('memory-list')), '/api/memory/clear', {}, 'Cancellati tutti.', 'memory');
             }
         };
 
@@ -1385,7 +1609,7 @@
             } catch {
                 say(out, 'Questo file non è una copia dei dati di Nexus.', 'bad');
             }
-            if (copy && confirm('Le sveglie, i ricordi e le impostazioni di adesso vengono sostituiti da quelli del file. Continuare?')) {
+            if (copy && confirm('Le sveglie, i promemoria, i ricordi, le date e le impostazioni di adesso vengono sostituiti da quelli del file. Continuare?')) {
                 await order(out, '/api/restore', copy, 'Copia rimessa.', ...BOARD_DOC);
             }
             field.value = '';  // the same file can be chosen again
@@ -1528,12 +1752,29 @@
             }),
             'f-alarm': async form => {
                 const [h, m] = $('alarm-time').value.split(':').map(Number), id = Number(form.dataset.id);
-                const days = [...$('days').querySelectorAll('input')].reduce((sum, box, i) => sum + (box.checked << i), 0);
                 const result = await api('/api/alarms', {
-                    ...(id && { id }), h, m, days, on: true,
-                    label: $('alarm-label').value, sound: $('alarm-sound').value, morning: $('alarm-morning').checked
+                    ...(id && { id }), h, m, days: daysIn('days'), on: true,
+                    label: $('alarm-label').value, sound: $('alarm-sound').value, song: $('alarm-song').value,
+                    gradual: $('alarm-gradual').checked, morning: $('alarm-morning').checked
                 });
                 editAlarm();
+                return result;
+            },
+            'f-reminder': async form => {
+                const [h, m] = $('reminder-time').value.split(':').map(Number), id = Number(form.dataset.id), days = daysIn('reminder-days');
+                const result = await api('/api/reminders', {
+                    ...(id && { id }), text: $('reminder-text').value, date: days ? '' : $('reminder-date').value, h, m, days, on: true
+                });
+                editReminder();
+                return result;
+            },
+            'f-date': async form => {
+                const id = Number(form.dataset.id);
+                const result = await api('/api/dates', {
+                    ...(id && { id }), name: $('date-name').value,
+                    d: Number($('date-day').value), m: Number($('date-month').value), y: Number($('date-year').value)
+                });
+                editDate();
                 return result;
             },
             'f-memory': async form => {
