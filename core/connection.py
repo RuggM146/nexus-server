@@ -579,9 +579,6 @@ class ConnectionHandler:
                 break
             if functions is not None:
                 content, tools_call = response
-                if "content" in response:
-                    content = response["content"]
-                    tools_call = None
                 if content is not None and len(content) > 0:
                     content_arguments += content
 
@@ -1056,16 +1053,12 @@ class ConnectionHandler:
             self.logger.bind(tag=TAG).error(f"AEC缓存清理任务出错: {e}")
 
     def _merge_tool_calls(self, tool_calls_list, tools_call):
-        """合并工具调用列表
-
-        Args:
-            tool_calls_list: 已收集的工具调用列表
-            tools_call: 新的工具调用
-        """
+        """Adds the pieces of the calls (OpenAI's format) to those already received."""
         for tool_call in tools_call:
-            tool_index = getattr(tool_call, "index", None)
+            function = tool_call.get("function") or {}
+            tool_index = tool_call.get("index")
             if tool_index is None:
-                if tool_call.function.name:
+                if function.get("name"):
                     # 有 function_name，说明是新的工具调用
                     tool_index = len(tool_calls_list)
                 else:
@@ -1076,13 +1069,12 @@ class ConnectionHandler:
                 tool_calls_list.append({"id": "", "name": "", "arguments": ""})
 
             # 更新工具调用信息
-            if tool_call.id:
-                tool_calls_list[tool_index]["id"] = tool_call.id
-            if tool_call.function.name:
-                tool_calls_list[tool_index]["name"] = tool_call.function.name
-            if tool_call.function.arguments:
-                tool_calls_list[tool_index]["arguments"] += tool_call.function.arguments
+            if tool_call.get("id"):
+                tool_calls_list[tool_index]["id"] = tool_call["id"]
+            if function.get("name"):
+                tool_calls_list[tool_index]["name"] = function["name"]
+            if function.get("arguments"):
+                tool_calls_list[tool_index]["arguments"] += function["arguments"]
             # Gemini signs its tool calls and refuses the follow-up request without the signature
-            extra = getattr(tool_call, "extra_content", None)
-            if extra:
-                tool_calls_list[tool_index]["extra_content"] = extra
+            if tool_call.get("extra_content"):
+                tool_calls_list[tool_index]["extra_content"] = tool_call["extra_content"]

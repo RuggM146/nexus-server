@@ -7,12 +7,12 @@ from typing import Optional, Tuple, List
 from core.providers.asr.dto.dto import InterfaceType
 from core.providers.asr.base import ASRProviderBase
 from core import quota
+from core.http_client import CLIENT
 
-import requests
+import httpx
 
 TAG = __name__
 logger = setup_logging()
-SESSION = requests.Session()  # keeps the connection open between questions
 
 class ASRProvider(ASRProviderBase):
     def __init__(self, config: dict, delete_audio_file: bool):
@@ -50,10 +50,10 @@ class ASRProvider(ASRProviderBase):
                 try:
                     # In a thread: the server's loop goes on sending and receiving audio meanwhile
                     response = await asyncio.to_thread(
-                        SESSION.post, self.api_url, files={"file": ("audio.wav", audio)}, data={**data, "model": model},
+                        CLIENT.post, self.api_url, files={"file": ("audio.wav", audio)}, data={**data, "model": model},
                         headers={"Authorization": f"Bearer {self.api_key}"}, timeout=6,
                     )
-                except requests.RequestException as e:
+                except httpx.HTTPError as e:
                     logger.bind(tag=TAG).warning(f"{model}: {e}")
                     break  # the other models are on the same server
                 quota.note(model, response.status_code, response.headers, response.text if response.status_code == 429 else None)
@@ -82,7 +82,7 @@ class ASRProvider(ASRProviderBase):
 
     def _ask_chat_model(self, audio: bytes) -> str:
         """A chat model that also listens, for when the transcription models are out of quota."""
-        response = SESSION.post(
+        response = CLIENT.post(
             self.chat_backup["url"], timeout=15,
             headers={"Authorization": f"Bearer {self.chat_backup['api_key']}"},
             json={"model": self.chat_backup["model_name"], "temperature": 0, "messages": [{"role": "user", "content": [
@@ -90,7 +90,5 @@ class ASRProvider(ASRProviderBase):
                 {"type": "input_audio", "input_audio": {"data": base64.b64encode(audio).decode(), "format": "wav"}},
             ]}]},
         )
-        quota.note(self.chat_backup["model_name"], response.status_code, response.headers,
-                   response.text if response.status_code == 429 else None)
         response.raise_for_status()
         return (response.json()["choices"][0]["message"].get("content") or "").strip()

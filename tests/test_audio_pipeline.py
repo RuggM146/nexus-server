@@ -181,8 +181,7 @@ def _model(name, seconds, fails=False):
             raise RuntimeError("503")
         return Stream([name])
 
-    client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)))
-    return client, log
+    return create, log
 
 
 @pytest.mark.parametrize("seconds, fails, answers, waited", [
@@ -215,6 +214,60 @@ def test_backup_model_answers_when_the_main_one_does_not(stubs, monkeypatch, sec
     if seconds:
         time.sleep(seconds)
         assert main[-1] == "closed"
+
+
+def test_the_model_answers_over_one_connection(stubs, monkeypatch):
+    import http.server
+    import httpx
+    import socketserver
+    from core import http_client, quota
+    from core.providers.llm.openai import openai as provider
+
+    call = {"index": 0, "id": "1", "function": {"name": "f", "arguments": "{}"}, "extra_content": {"google": {"thought_signature": "x"}}}
+    pieces = [{"choices": [{"delta": {"content": "Sono le"}}]}, {"choices": [{"delta": {"tool_calls": [call]}}]},
+              {"choices": []}, {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 2}}]
+    connections, asked = set(), []
+
+    class Service(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            connections.add(self.client_address)
+            asked.append((self.path, self.headers["Authorization"], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            refused = len(asked) == 3
+            body = b'{"error": "too many"}' if refused else b": hello\n\n" + b"".join(
+                b"data: " + json.dumps(p).encode() + b"\n\n" for p in pieces) + b"data: [DONE]\n\n"
+            self.send_response(429 if refused else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Service)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(quota, "_seen", {})
+    client = httpx.Client(event_hooks=http_client.CLIENT.event_hooks)
+    # Without conftest's send, which refuses the network
+    client.send = lambda request, stream: client._send_handling_auth(request, httpx.Auth(), False, [])
+    monkeypatch.setattr(provider, "CLIENT", client)
+    llm = provider.LLMProvider({"model_name": "m", "base_url": f"http://127.0.0.1:{server.server_address[1]}/v1/",
+                                "api_key": "k", "temperature": 0.7, "max_tokens": 300, "timeout": 5})
+    question = [{"role": "user", "content": "Che ore sono?"}, {"role": "assistant"}]
+    tools = [{"type": "function"}]
+    assert list(llm.response_with_functions("s", question, tools)) == [("Sono le", None), (None, [call])]
+    assert "".join(llm.response("s", question)) == "Sono le"
+    with pytest.raises(RuntimeError, match="429.*too many"):
+        list(llm.response("s", question))
+    server.shutdown()
+    server.server_close()
+    path, key, body = asked[0]
+    assert (path, key) == ("/v1/chat/completions", "Bearer k") and len(connections) == 1
+    assert (body["model"], body["temperature"], body["max_tokens"], body["stream"], body["tools"]) == ("m", 0.7, 300, True, tools)
+    assert body["messages"][1]["content"] == "" and "tools" not in asked[1][2]
+    assert quota._seen["m"]["count"] == 3 and quota._seen["m"]["refused"]
 
 
 @pytest.mark.parametrize("first, second, asked, frames", [
@@ -293,7 +346,7 @@ def test_text_is_ready_when_the_sentence_ends(stubs, monkeypatch, first, second,
 ])
 def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, working, offline, models):
     import asyncio
-    import requests
+    import httpx
     from core.providers.asr import openai as provider
 
     asked = []
@@ -302,12 +355,12 @@ def test_out_of_quota_another_model_listens(stubs, monkeypatch, tmp_path, workin
         model = (data or json)["model"]
         asked.append(model)
         if offline and data or working is None and json:
-            raise requests.ReadTimeout("no answer")
+            raise httpx.ReadTimeout("no answer")
         answer = {"text": "Che ore sono?"} if data else {"choices": [{"message": {"content": "Che ore sono?\n"}}]}
         return types.SimpleNamespace(status_code=200 if model == working else 429, text="limit", headers={},
                                      json=lambda: answer, raise_for_status=lambda: None)
 
-    monkeypatch.setattr(provider.SESSION, "post", post)
+    monkeypatch.setattr(provider.CLIENT, "post", post)
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"RIFF")
     asr = provider.ASRProvider({"api_key": "k", "base_url": "u", "model_name": "whisper-a", "output_dir": str(tmp_path),
@@ -333,7 +386,7 @@ class _Model:
             elif isinstance(step, Exception):
                 raise step
             elif isinstance(step, dict):
-                yield None, [types.SimpleNamespace(index=0, id="call-1", function=types.SimpleNamespace(**step))]
+                yield None, [{"index": 0, "id": "call-1", "function": step}]
             else:
                 yield step, None
 

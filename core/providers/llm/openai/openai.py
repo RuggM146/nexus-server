@@ -1,12 +1,10 @@
-import httpx
-import openai
+import json
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
-from openai.types import CompletionUsage
+from functools import partial
+
 from config.logger import setup_logging
-from core import quota
-from core.utils.util import check_model_key
+from core.http_client import CLIENT
 from core.providers.llm.base import LLMProviderBase
-from urllib.parse import urlparse
 
 TAG = __name__
 logger = setup_logging()
@@ -14,20 +12,37 @@ logger = setup_logging()
 BACKUP_AFTER = 1.6  # seconds the main model has to start answering: the backup is worse with the tools
 CALLS = ThreadPoolExecutor(8, thread_name_prefix="llm")
 
-# 需要禁用思考模式的平台域名及其对应参数（默认关闭思考模式）
-THINKING_DISABLED_DOMAINS = {
-    "aliyuncs.com": {"enable_thinking": False},
-    "deepseek.com": {"thinking": {"type": "disabled"}},
-    "bigmodel.cn": {"thinking": {"type": "disabled"}},
-    "moonshot.cn": {"thinking": {"type": "disabled"}},
-    "volces.com": {"thinking": {"type": "disabled"}},
-    "modelarts-maas.com": {"thinking": {"type": "disabled"}},
-}
 
-# 域名规则的模型名豁免表: 强制思考模型不接受该参数注入(如 MaaS glm-5.3 传 thinking 必 400)
-THINKING_DISABLED_MODEL_EXCLUSIONS = {
-    "modelarts-maas.com": ("glm-5.3",),
-}
+class Stream:
+    """The answer of a model, piece by piece (server-sent events)."""
+
+    def __init__(self, response):
+        self.response = response
+
+    def __iter__(self):
+        # To the very end, also after [DONE]: a connection closed before cannot be used again
+        for line in self.response.iter_lines():
+            if line.startswith("data:") and line[5:].strip() != "[DONE]":
+                piece = json.loads(line[5:])
+                if piece.get("error"):
+                    raise RuntimeError(f"The answer stopped: {piece['error']}")
+                yield piece
+
+    def close(self):
+        self.response.close()
+
+
+def ask(base_url, api_key, timeout, **params):
+    """Asks a service that speaks like OpenAI; its own package took 1.5 s of CPU and 30 MB to load."""
+    response = CLIENT.send(CLIENT.build_request(
+        "POST", f"{base_url.rstrip('/')}/chat/completions", json=params, timeout=timeout,
+        headers={"Authorization": f"Bearer {api_key}"}), stream=True)
+    if response.status_code != 200:
+        try:
+            raise RuntimeError(f"{response.status_code} {response.read().decode(errors='replace')[:500]}")
+        finally:
+            response.close()
+    return Stream(response)
 
 
 def _plain_tool_calls(messages):
@@ -51,117 +66,26 @@ def _signed_tool_calls(messages):
 
 class LLMProvider(LLMProviderBase):
     def __init__(self, config):
-        self.model_name = config.get("model_name")
-        # 可选实例级思考强度: off/disabled/none/disable | low/medium/high | 空/其他=按域名默认
-        self.thinking_mode = str(config.get("thinking") or "").strip().lower()
-        self.api_key = config.get("api_key")
-        if "base_url" in config:
-            self.base_url = config.get("base_url")
-        else:
-            self.base_url = config.get("url")
-        
-        timeout_config = config.get("timeout")
-        if isinstance(timeout_config, dict):
-            # 细粒度超时配置
-            custom_timeout = httpx.Timeout(
-                pool=timeout_config.get("pool", 2.0),
-                connect=timeout_config.get("connect", 3.0),
-                write=timeout_config.get("write", 5.0),
-                read=timeout_config.get("read", 60.0)
-            )
-        elif isinstance(timeout_config, (int, float)) and timeout_config > 0:
-            # 兼容旧的单一超时配置（整数或浮点数）
-            custom_timeout = httpx.Timeout(timeout_config)
-        else:
-            # 未配置或配置无效，使用默认值
-            custom_timeout = httpx.Timeout(300)
-
-        param_defaults = {
-            "max_tokens": int,
-            "temperature": lambda x: round(float(x), 1),
-            "top_p": lambda x: round(float(x), 1),
-            "frequency_penalty": lambda x: round(float(x), 1),
-        }
-
-        for param, converter in param_defaults.items():
-            value = config.get(param)
-            try:
-                setattr(
-                    self,
-                    param,
-                    converter(value) if value not in (None, "") else None,
-                )
-            except (ValueError, TypeError):
-                setattr(self, param, None)
-
-        logger.debug(
-            f"意图识别参数初始化: {self.temperature}, {self.max_tokens}, {self.top_p}, {self.frequency_penalty}"
-        )
-
-        model_key_msg = check_model_key("LLM", self.api_key)
-        if model_key_msg:
-            logger.bind(tag=TAG).error(model_key_msg)
-        # By default a connection idle for 5 s is closed: every question paid for a new one
-        http = openai.DefaultHttpxClient(limits=httpx.Limits(max_connections=20, keepalive_expiry=120),
-                                          event_hooks={"response": [quota.httpx_hook]})
+        self.model_name, self.base_url = config["model_name"], config["base_url"]
+        self.options = {key: config[key] for key in ("max_tokens", "temperature") if config.get(key) is not None}
+        timeout = config.get("timeout", 300)
+        self.client = partial(ask, self.base_url, config.get("api_key"), timeout)
         self.backup = config.get("backup") or {}
-        # With a backup nobody retries: out of quota, Groq asks to wait up to a minute, in silence
-        retries = {"max_retries": 0} if self.backup.get("api_key") else {}
-        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout, http_client=http, **retries)
         if self.backup.get("api_key"):
-            self.backup_client = openai.OpenAI(api_key=self.backup["api_key"], base_url=self.backup["base_url"],
-                                               timeout=custom_timeout, http_client=http, **retries)
-
-    @staticmethod
-    def normalize_dialogue(dialogue):
-        """自动修复 dialogue 中缺失 content 的消息"""
-        for msg in dialogue:
-            if "role" in msg and "content" not in msg:
-                msg["content"] = ""
-        return dialogue
-
-    def _apply_thinking_disabled(self, request_params: dict):
-        """思考模式控制: 实例配置(thinking)优先, 否则按域名默认表"""
-        mode = getattr(self, "thinking_mode", "")
-        if mode in ("keep", "passthrough", "default"):
-            # 不干预: 既不发 thinking 参数也不查域名表(适用于强制思考/拒绝该参数的模型, 如 MaaS glm-5.3)
-            return
-        if mode in ("off", "disabled", "none", "disable"):
-            request_params.setdefault("extra_body", {}).update({"thinking": {"type": "disabled"}})
-            logger.bind(tag=TAG).info("思考强度=off: 已禁用思考模式(实例配置)")
-            return
-        if mode in ("low", "medium", "high"):
-            request_params.setdefault("extra_body", {}).update(
-                {"reasoning_effort": mode, "thinking": {"type": "enabled"}})
-            logger.bind(tag=TAG).info(f"思考强度={mode}: reasoning_effort 已设置(实例配置)")
-            return
-        parsed_url = urlparse(self.base_url)
-        domain = parsed_url.netloc
-        model_name = (self.model_name or "").lower()
-        for disabled_domain, params in THINKING_DISABLED_DOMAINS.items():
-            if disabled_domain not in domain:
-                continue
-            exclusions = THINKING_DISABLED_MODEL_EXCLUSIONS.get(disabled_domain, ())
-            if any(ex in model_name for ex in exclusions):
-                logger.bind(tag=TAG).info(
-                    f"域名 {domain} 命中禁思考规则, 但模型 {self.model_name} 强制思考且拒绝该参数, 跳过注入")
-                break
-            request_params.setdefault("extra_body", {}).update(params)
-            logger.bind(tag=TAG).info(f"为域名 {domain} 禁用思考模式，参数: {params}")
-            break
+            self.backup_client = partial(ask, self.backup["base_url"], self.backup["api_key"], timeout)
 
     def _create(self, request_params):
         """The stream of the model that starts first: the backup is asked only if the main one is slow or fails."""
         params = request_params
         if "googleapis.com" in self.base_url:
             params = {**params, "messages": _signed_tool_calls(params["messages"])}
-        calls = [CALLS.submit(self.client.chat.completions.create, **params)]
+        calls = [CALLS.submit(self.client, **params)]
         if self.backup.get("api_key"):
             wait(calls, BACKUP_AFTER)
             if not calls[0].done() or calls[0].exception():
                 params = {**request_params, **self.backup.get("params", {}), "model": self.backup["model_name"],
                           "messages": _plain_tool_calls(request_params["messages"])}
-                calls.append(CALLS.submit(self.backup_client.chat.completions.create, **params))
+                calls.append(CALLS.submit(self.backup_client, **params))
         for call in as_completed(calls):
             if call.exception():
                 logger.bind(tag=TAG).warning(f"Model request failed: {call.exception()}")
@@ -174,92 +98,24 @@ class LLMProvider(LLMProviderBase):
             return call.result()
         raise calls[0].exception()
 
-    def response(self, session_id, dialogue, **kwargs):
-        dialogue = self.normalize_dialogue(dialogue)
+    def response(self, session_id, dialogue):
+        for content, _ in self.response_with_functions(session_id, dialogue):
+            if content:
+                yield content
 
-        request_params = {
-            "model": self.model_name,
-            "messages": dialogue,
-            "stream": True,
-        }
-
-        # 添加可选参数,只有当参数不为None时才添加
-        optional_params = {
-            "max_tokens": kwargs.get("max_tokens", self.max_tokens),
-            "temperature": kwargs.get("temperature", self.temperature),
-            "top_p": kwargs.get("top_p", self.top_p),
-            "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
-        }
-
-        for key, value in optional_params.items():
-            if value is not None:
-                request_params[key] = value
-
-        # 禁用思考模式
-        self._apply_thinking_disabled(request_params)
-
-        responses = self._create(request_params)
-
-        is_active = True
-        try:            
-            for chunk in responses:
-                try:
-                    delta = chunk.choices[0].delta if getattr(chunk, "choices", None) else None
-                    content = getattr(delta, "content", "") if delta else ""
-                except IndexError:
-                    content = ""
-                if content:
-                    if "<think>" in content:
-                        is_active = False
-                        content = content.split("<think>")[0]
-                    if "</think>" in content:
-                        is_active = True
-                        content = content.split("</think>")[-1]
-                    if is_active:
-                        yield content
-        finally:
-            responses.close()
-
-    def response_with_functions(self, session_id, dialogue, functions=None, **kwargs):
-        dialogue = self.normalize_dialogue(dialogue)
-
-        request_params = {
-            "model": self.model_name,
-            "messages": dialogue,
-            "stream": True,
-            "stream_options": {"include_usage": True},
-            "tools": functions,
-        }
-
-        optional_params = {
-            "max_tokens": kwargs.get("max_tokens", self.max_tokens),
-            "temperature": kwargs.get("temperature", self.temperature),
-            "top_p": kwargs.get("top_p", self.top_p),
-            "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
-        }
-
-        for key, value in optional_params.items():
-            if value is not None:
-                request_params[key] = value
-
-        # 禁用思考模式
-        self._apply_thinking_disabled(request_params)
-
-        stream = self._create(request_params)
-
+    def response_with_functions(self, session_id, dialogue, functions=None):
+        request = {"model": self.model_name, "messages": [{"content": "", **m} for m in dialogue], "stream": True,
+                   "stream_options": {"include_usage": True}, **self.options}
+        if functions:
+            request["tools"] = functions
+        stream = self._create(request)
         try:
-            for chunk in stream:
-                if getattr(chunk, "choices", None):
-                    delta = chunk.choices[0].delta
-                    content = getattr(delta, "content", "")
-                    tool_calls = getattr(delta, "tool_calls", None)
-                    yield content, tool_calls
-                elif isinstance(getattr(chunk, "usage", None), CompletionUsage):
-                    usage_info = getattr(chunk, "usage", None)
-                    logger.bind(tag=TAG).info(
-                        f"Token 消耗：输入 {getattr(usage_info, 'prompt_tokens', '未知')}，"
-                        f"输出 {getattr(usage_info, 'completion_tokens', '未知')}，"
-                        f"共计 {getattr(usage_info, 'total_tokens', '未知')}"
-                    )
+            for piece in stream:
+                if piece.get("choices"):
+                    delta = piece["choices"][0].get("delta") or {}
+                    yield delta.get("content"), delta.get("tool_calls")
+                elif usage := piece.get("usage"):
+                    logger.bind(tag=TAG).info(f"Tokens: {usage.get('prompt_tokens')} asked, "
+                                              f"{usage.get('completion_tokens')} answered")
         finally:
             stream.close()
