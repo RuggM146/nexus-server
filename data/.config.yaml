@@ -1,7 +1,4 @@
 server:
-  ip: 0.0.0.0
-  port: 8000
-  http_port: 8003
   websocket: wss://xiaozhi-server-icnq.onrender.com/xiaozhi/v1/
   # Indirizzo pubblico: la scheda scarica da qui gli aggiornamenti in data/bin (esp32-s3-audio-board_<versione>.bin)
   vision_explain: https://xiaozhi-server-icnq.onrender.com/mcp/vision/explain
@@ -33,11 +30,10 @@ plugins:
   play_radio:
     default_station: "RTL 102.5"  # per «accendi la radio» senza nome
   web_search:
-    provider: "tavily"
     api_key: ""  # da variabile d'ambiente TAVILY_API_KEY
     max_results: 3
     description: "Ricerca sul web: usala quando l'utente chiede di cercare su internet o fatti recenti che non conosci."
-# Strumenti che l'assistente può usare (la lista sostituisce quella di config.yaml); il
+# Strumenti che l'assistente può usare; il
 # catalogo del pannello li accende e spegne (core/console_settings.py, TOOL_CATALOG).
 Intent:
   function_call:
@@ -59,9 +55,7 @@ selected_module:
   VAD: SileroVAD
   ASR: GroqASR
   LLM: GeminiLLM
-  VLLM: ChatGLMVLLM
   TTS: EdgeTTS
-  Memory: nomem
   Intent: function_call
 
 VAD:
@@ -75,7 +69,6 @@ ASR:
     base_url: https://api.groq.com/openai/v1/audio/transcriptions
     model_name: whisper-large-v3  # più preciso di -turbo sull'italiano, poco più lento
     language: it
-    output_dir: tmp/
     # Groq gratuito: 100 richieste al giorno per ogni modello. Finite quelle passa al successivo
     backup_models: [whisper-large-v3-turbo]
     chat_backup:
@@ -104,7 +97,6 @@ TTS:
     type: edge  # Microsoft Edge TTS: gratuito, nessuna chiave
     voice: it-IT-IsabellaNeural
     language: Italiano  # usato anche per obbligare l'LLM a rispondere in italiano
-    output_dir: tmp/
 
 prompt: |
   Sei Nexus, un assistente vocale da tavolo. Rispondi in italiano, in modo diretto e breve:

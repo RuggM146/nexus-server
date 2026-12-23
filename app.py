@@ -1,18 +1,12 @@
+import gc
 import os
 import sys
 import uuid
 import signal
 import asyncio
-try:
-    from aioconsole import ainput
-except ImportError:
-    async def ainput():
-        await asyncio.sleep(3600)
 from config.config_loader import load_config
 from config.logger import setup_logging
-from core.utils.util import get_local_ip
 from core.console_settings import fetch_settings, fetch_until_read
-from core.utils.gc_manager import get_gc_manager
 
 TAG = __name__
 logger = setup_logging()
@@ -40,12 +34,6 @@ async def wait_for_exit() -> None:
             pass
 
 
-async def monitor_stdin():
-    """监控标准输入，消费回车键"""
-    while True:
-        await ainput()  # 异步等待输入，消费回车
-
-
 async def main():
     for _ in range(3):
         try:
@@ -71,14 +59,7 @@ async def main():
     if env_port:
         config["server"]["port"] = int(env_port)
 
-    # 添加 stdin 监控任务
-    stdin_task = asyncio.create_task(monitor_stdin())
-
     settings_task = asyncio.create_task(fetch_until_read(config))  # over at once when GitHub answered
-
-    # 启动全局GC管理器（5分钟清理一次）
-    gc_manager = get_gc_manager(interval_seconds=300)
-    await gc_manager.start()
 
     # 启动 Unified Web Manager & WebSocket Server
     from core.unified_server import UnifiedServer
@@ -91,43 +72,17 @@ async def main():
     site = web.TCPSite(runner, "0.0.0.0", server_port)
     await site.start()
     logger.bind(tag=TAG).info("Unified Web Console & WebSocket running on port {}", server_port)
-
-    # 获取WebSocket配置，使用安全的默认值
-    websocket_port = 8000
-    server_config = config.get("server", {})
-    if isinstance(server_config, dict):
-        websocket_port = int(server_config.get("port", 8000))
-
-    logger.bind(tag=TAG).info(
-        "Websocket地址是\tws://{}:{}/xiaozhi/v1/",
-        get_local_ip(),
-        websocket_port,
-    )
-
-    logger.bind(tag=TAG).info(
-        "=======上面的地址是websocket协议地址，请勿用浏览器访问======="
-    )
-    logger.bind(tag=TAG).info(
-        "如想测试websocket请启动digital-human模块，打开浏览器交互测试"
-    )
-    logger.bind(tag=TAG).info(
-        "=============================================================\n"
-    )
+    # What is loaded by now stays until the end: without this every collection goes through all of it,
+    # 0.02 s of CPU on a PC and ten times more on Render, while nothing else runs
+    gc.collect()
+    gc.freeze()
 
     try:
         await wait_for_exit()  # 阻塞直到收到退出信号
     except asyncio.CancelledError:
         print("任务被取消，清理资源中...")
     finally:
-        # 停止全局GC管理器
-        await gc_manager.stop()
-
-        # 取消所有任务（关键修复点）
-        stdin_task.cancel()
         settings_task.cancel()
-
-        # 等待任务终止（必须加超时）
-        await asyncio.wait([stdin_task], timeout=3.0)
         print("服务器已关闭，程序退出。")
 
 

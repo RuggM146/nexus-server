@@ -5,7 +5,7 @@ import asyncio
 import functools
 import inspect
 from aiohttp import web
-from typing import Dict, Any, List
+from typing import Dict, List
 
 from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
