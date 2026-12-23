@@ -80,7 +80,6 @@ async def find_station(name):
 def play_stream(conn, text, url, sentence_id):
     """Says the text, then plays the URL until it ends or the user interrupts. sentence_id: the one of
     the request, read before the search, or a radio found late would play in the next answer."""
-    conn.tts.store_tts_text(sentence_id, text)
     conn.tts.tts_text_queue.put(TTSMessageDTO(
         sentence_id=sentence_id, sentence_type=SentenceType.MIDDLE,
         content_type=ContentType.TEXT, content_detail=text))

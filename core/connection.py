@@ -25,7 +25,7 @@ from plugins_func.loadplugins import auto_import_modules
 from plugins_func.register import Action, ActionResponse
 from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
 from config.logger import setup_logging
-from core.utils.prompt_manager import PromptManager
+from core.utils.prompt_manager import build_prompt
 from core.utils.util import get_system_error_response
 from core.utils import textUtils
 
@@ -59,7 +59,6 @@ class ConnectionHandler:
         self.client_ip = None
         self.prompt = None
         self.welcome_msg = None
-        self.audio_format = "opus"
         self.sample_rate = 24000  # 默认采样率，从客户端 hello 消息中动态更新
 
         # 客户端状态相关
@@ -118,9 +117,6 @@ class ConnectionHandler:
 
         # {"mcp":true} 表示启用MCP功能
         self.features = None
-
-        # 初始化提示词管理器
-        self.prompt_manager = PromptManager(self.config, self.logger)
 
     async def handle_connection(self, ws):
         try:
@@ -226,16 +222,6 @@ class ConnectionHandler:
             asyncio.run_coroutine_threadsafe(
                 self.tts.open_audio_channels(self), self.loop
             )
-            """初始化组件"""
-            if self.config.get("prompt") is not None:
-                user_prompt = self.config["prompt"]
-                # 使用快速提示词进行初始化
-                prompt = self.prompt_manager.get_quick_prompt(user_prompt)
-                self.change_system_prompt(prompt)
-                self.logger.bind(tag=TAG).info(
-                    f"快速初始化组件: prompt成功 {prompt[:50]}..."
-                )
-
             """初始化本地组件"""
             # 打开语音识别通道
             asyncio.run_coroutine_threadsafe(
@@ -251,18 +237,7 @@ class ConnectionHandler:
             self.logger.bind(tag=TAG).error(f"实例化组件失败: {e}")
 
     def _init_prompt_enhancement(self):
-
-        # 更新上下文信息
-        self.prompt_manager.update_context_info(self, self.client_ip)
-        enhanced_prompt = self.prompt_manager.build_enhanced_prompt(
-            self.config["prompt"],
-            self.device_id,
-            self.client_ip,
-            emoji_enabled=(self.features or {}).get("emoji", True),
-        )
-        if enhanced_prompt:
-            self.change_system_prompt(enhanced_prompt)
-            self.logger.bind(tag=TAG).debug("系统提示词已增强更新")
+        self.change_system_prompt(build_prompt(self.config, self.loop))
 
     def _initialize_tts(self):
         """初始化TTS"""
@@ -449,7 +424,6 @@ class ConnectionHandler:
                 streamed_text = ""
                 if len(response_message) > 0:
                     streamed_text = "".join(response_message)
-                    self.tts.store_tts_text(sentence_id, streamed_text)
                     self.dialogue.put(Message(role="assistant", content=streamed_text))
                 response_message.clear()
 
@@ -502,7 +476,6 @@ class ConnectionHandler:
         # 存储对话内容
         if len(response_message) > 0:
             text_buff = "".join(response_message)
-            self.tts.store_tts_text(sentence_id, text_buff)
             self.dialogue.put(Message(role="assistant", content=text_buff))
 
     def _handle_function_result(self, tool_results, depth, sentence_id, streamed_text=""):
@@ -525,7 +498,6 @@ class ConnectionHandler:
                 else:
                     self.tts.tts_one_sentence(
                         self, ContentType.TEXT, content_detail=text, sentence_id=sentence_id)
-                    self.tts.store_tts_text(sentence_id, text)
                 self.dialogue.put(Message(role="assistant", content=text))
             elif result.action == Action.REQLLM:
                 need_llm_tools.append((result, tool_call_data))

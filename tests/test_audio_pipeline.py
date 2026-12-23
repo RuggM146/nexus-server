@@ -26,7 +26,7 @@ class _Logger:
 def stubs(monkeypatch):
     for name, attrs in {
         "opuslib_next": {},
-        "core.utils.opus_encoder_utils": {},
+        "core.utils.opus_encoder_utils": {"OpusEncoderUtils": None},
         "config.logger": {"setup_logging": lambda *a, **k: _Logger()},
         "core.handle.sendAudioHandle": {"sendAudioMessage": None},
     }.items():
@@ -62,19 +62,18 @@ def test_a_stalled_radio_stops_when_interrupted(stubs):
     server.close()
 
 
-def test_sentences_are_synthesized_ahead_and_spoken_in_order(stubs, monkeypatch):
+def test_sentences_are_synthesized_ahead_and_spoken_in_order(stubs):
     from core.providers.tts import base
 
-    monkeypatch.setattr(base, "audio_bytes_to_data_stream", lambda audio, callback, **k: callback(audio))
-
     class SlowTTS(base.TTSProviderBase):
-        async def text_to_speak(self, text, output_file):
-            time.sleep(0.4)
-            return text.encode()
+        _get_segment_text = None
 
-    tts = SlowTTS({}, delete_audio_file=True)
+        def _make_audio(self, text, put):
+            time.sleep(0.4)
+            put(text.encode())
+
+    tts = SlowTTS()
     tts.conn = _conn()
-    tts.opus_encoder = None
     tts.current_sentence_id = "s1"
     start = time.time()
     for sentence in ("Uno", "Due", "Tre"):
@@ -111,10 +110,9 @@ def test_edge_audio_reaches_the_board_without_being_converted(stubs):
     assert [packet_ms(p) for p in (packet, join_frames([hybrid] * 2), hybrid)] == [60, 40, 20]
 
     # The whole way from the voice service to the board's queue, as in a real answer
-    tts = TTSProvider({"voice": "it-IT-DiegoNeural"}, delete_audio_file=True)
+    tts = TTSProvider({"voice": "it-IT-DiegoNeural"})
     tts.conn = _conn()
     tts.conn.loop = asyncio.new_event_loop()
-    tts.opus_encoder = None
     tts.current_sentence_id = "s1"
     threading.Thread(target=tts.conn.loop.run_forever, daemon=True).start()
 
@@ -388,7 +386,6 @@ class _Model:
 def conversation(monkeypatch):
     """run(model, scenario, ...) starts a connection without a network and gives what the board received."""
     monkeypatch.setattr(asyncio, "sleep", asyncio.tasks.sleep)  # conftest's does not wait
-    monkeypatch.setitem(sys.modules, "cnlunar", types.SimpleNamespace())  # not installed for the tests
     monkeypatch.setitem(sys.modules, "core.providers.tools.unified_tool_handler", types.SimpleNamespace(UnifiedToolHandler=None))
     monkeypatch.setitem(sys.modules, "plugins_func.loadplugins", types.SimpleNamespace(auto_import_modules=lambda package: None))
     for name in [n for n in sys.modules if n.startswith(("core.handle", "core.connection", "core.providers.tts.base"))]:
@@ -399,8 +396,8 @@ def conversation(monkeypatch):
     base = importlib.import_module("core.providers.tts.base")
 
     class Voice(base.TTSProviderBase):
-        async def text_to_speak(self, text, output_file):
-            return b"\0\0\0\2" + b"\x18" + text[:1].encode("latin-1")  # one packet of 60 ms with the first letter
+        def _make_audio(self, text, put):
+            put(b"\x18" + text[:1].encode("latin-1"))  # one packet of 60 ms with the first letter
 
         def _get_segment_text(self):
             return None  # the text is spoken when it is complete
@@ -429,8 +426,7 @@ def conversation(monkeypatch):
                 func_handler=types.SimpleNamespace(get_functions=lambda: [], handle_llm_function_call=call),
             )
             conn.dialogue.put(connection.Message(role="system", content="Sei Nexus.\n<memory>\n</memory>"))
-            conn.tts = Voice({"output_dir": "tmp"}, True)
-            conn.tts.audio_file_type, conn.tts.opus_encoder = "p3", object()
+            conn.tts = Voice()
             await conn.tts.open_audio_channels(conn)
 
             async def until(done):
@@ -501,6 +497,23 @@ def test_a_silent_connection_is_closed_with_everything_it_holds(conversation):
         await conn.timeout_task
         assert closed == [None] and conn.stop_event.is_set()
         conn.executor = executor  # for the fixture
+
+    conversation(_Model(), scenario)
+
+
+def test_the_radio_opens_only_addresses_of_the_web(conversation, monkeypatch):
+    async def scenario(conn):
+        from core.providers.tts import base
+
+        opened = []
+        monkeypatch.setattr(base, "OpusEncoderUtils", lambda *a, **k: "encoder")
+        monkeypatch.setattr(base, "stream_url_to_opus", lambda conn, url, *a: opened.append((url, a[1], a[3])))
+        conn.sentence_id = "s1"
+        for url in ("file:///proc/self/environ", "data/console.yaml", "https://radio.example/stream"):
+            conn.tts.tts_text_queue.put(base.TTSMessageDTO("s1", base.SentenceType.MIDDLE, base.ContentType.FILE, content_file=url))
+        await conn.until(lambda: opened)
+        assert opened == [("https://radio.example/stream", "encoder", 24000)]
+        await conn.until(lambda: [m["on"] for m in conn.received if m.get("event") == "music"] == [True, False])
 
     conversation(_Model(), scenario)
 
@@ -700,12 +713,14 @@ def test_a_voice_in_trouble_frees_its_thread(stubs):
     from core.providers.tts.base import TTSProviderBase
 
     class Voice(TTSProviderBase):
-        async def text_to_speak(self, text, output_file):
+        _get_segment_text = None
+
+        def _make_audio(self, text, put):
             tries.append(text)
             self.conn.sentence_id = "s2"  # interrupted during the first try
             raise ConnectionError
 
-    tries, tts = [], Voice({"output_dir": "tmp"}, True)
+    tries, tts = [], Voice()
     tts.conn = _conn()
     tts._synthesize("Ciao", None, "s1")
     assert tries == ["Ciao"]
@@ -714,7 +729,7 @@ def test_a_voice_in_trouble_frees_its_thread(stubs):
 def test_the_voice_changes_during_a_conversation(stubs):
     from core.providers.tts.edge import TTSProvider
 
-    tts = TTSProvider({"output_dir": "tmp", "voice": "it-IT-IsabellaNeural", "rate": 10}, True)
+    tts = TTSProvider({"voice": "it-IT-IsabellaNeural", "rate": 10})
     assert (tts._settings.voice, tts._settings.rate, tts._settings.pitch) == (
         "Microsoft Server Speech Text to Speech Voice (it-IT, IsabellaNeural)", "+10%", "+0Hz")
     tts.set_voice(voice="it-IT-DiegoNeural", pitch=-8, rate=-8)

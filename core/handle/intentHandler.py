@@ -54,9 +54,6 @@ def is_exit(text, commands):
 
 def speak_txt(conn: "ConnectionHandler", text):
     sentence_id = conn.sentence_id  # once: an interruption meanwhile changes it
-    # 记录文本到 sentence_id 映射
-    conn.tts.store_tts_text(sentence_id, text)
-
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
             sentence_id=sentence_id,

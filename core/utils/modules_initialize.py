@@ -68,20 +68,8 @@ def initialize_modules(
 
 
 def initialize_tts(config):
-    select_tts_module = config["selected_module"]["TTS"]
-    tts_config = config["TTS"][select_tts_module].copy()
-    tts_config.setdefault("tts_timeout", config.get("tts_timeout", 15))
-    tts_type = (
-        select_tts_module
-        if "type" not in tts_config
-        else tts_config["type"]
-    )
-    new_tts = tts.create_instance(
-        tts_type,
-        tts_config,
-        str(config.get("delete_audio", True)).lower() in ("true", "1", "yes"),
-    )
-    return new_tts
+    name = config["selected_module"]["TTS"]
+    return tts.create_instance(config["TTS"][name].get("type", name), config["TTS"][name])
 
 
 def initialize_asr(config):

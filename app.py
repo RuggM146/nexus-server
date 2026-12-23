@@ -11,7 +11,6 @@ except ImportError:
 from config.config_loader import load_config
 from config.logger import setup_logging
 from core.utils.util import get_local_ip
-from core.utils.util import check_ffmpeg_installed
 from core.console_settings import fetch_settings, fetch_until_read
 from core.utils.gc_manager import get_gc_manager
 
@@ -48,7 +47,6 @@ async def monitor_stdin():
 
 
 async def main():
-    check_ffmpeg_installed()
     for _ in range(3):
         try:
             await fetch_settings()

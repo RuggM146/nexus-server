@@ -21,7 +21,6 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
     if audio_params:
         format = audio_params.get("format")
         conn.logger.bind(tag=TAG).debug(f"客户端音频格式: {format}")
-        conn.audio_format = format
         # Annuncia la frequenza con cui il server codifica davvero il TTS (conn.sample_rate),
         # non quella del microfono del dispositivo: altrimenti il dispositivo decodifica a 16 kHz e ricampiona.
         conn.welcome_msg["audio_params"] = {**audio_params, "sample_rate": conn.sample_rate}

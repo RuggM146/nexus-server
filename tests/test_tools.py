@@ -28,7 +28,7 @@ class _Log(list):
 
 def _conn():
     return types.SimpleNamespace(config={}, logger=_Log(), sentence_id="s1", tts=types.SimpleNamespace(
-        store_tts_text=lambda sentence_id, text: None, tts_text_queue=queue.Queue()))
+        tts_text_queue=queue.Queue()))
 
 
 def _played(conn):
@@ -141,13 +141,13 @@ def test_weather_when_open_meteo_refuses(plugins, monkeypatch):
     before = len(asked)
     assert asyncio.run(get_weather.get_weather(conn, " palermo")).result == report
     assert len(asked) == before  # from memory
-    get_weather.cache_manager.clear(get_weather.CacheType.WEATHER)
+    get_weather._reports.clear()
     asyncio.run(get_weather.get_weather(conn, "Palermo"))
     assert not [url for url in asked[before:] if "geocoding" in url or "nominatim" in url]  # still knows where it is
 
 
 def test_a_connection_never_waits_for_the_weather(plugins, monkeypatch, tmp_path):
-    from core.utils.prompt_manager import PromptManager
+    from core.utils.prompt_manager import build_prompt
     from plugins_func.functions import get_weather
 
     online = threading.Event()
@@ -161,18 +161,18 @@ def test_a_connection_never_waits_for_the_weather(plugins, monkeypatch, tmp_path
                       "temperature_2m_max": [12.0, 13.5], "precipitation_probability_max": [0, 53]}},
     }, online)
     template = tmp_path / "prompt.txt"
-    template.write_text("{{local_address}}: {{weather_info}}", encoding="utf-8")
-    manager = PromptManager({"prompt_template": str(template),
-                             "plugins": {"get_weather": {"default_location": "Genova"}}}, _Log())
-    monkeypatch.setattr(manager, "_get_current_time_info", lambda: ("", "", ""))  # it needs cnlunar
+    template.write_text("{{base_prompt}} {{ language }} {{current_time}} {{local_address}}: {{weather_info}}", encoding="utf-8")
+    config = {"prompt": "Sei {{language}}.", "prompt_template": str(template),
+              "plugins": {"get_weather": {"default_location": "Genova"}}}
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
 
     def prompt():
         start = time.time()
-        manager.update_context_info(types.SimpleNamespace(loop=loop), "10.0.0.1")
-        text = manager.build_enhanced_prompt("", "board", "10.0.0.1")
+        text = build_prompt(config, loop)
         assert time.time() - start < 1
+        # The time is filled in later, at every request; braces in the personality stay as they are
+        assert text.startswith("Sei {{language}}. Italiano {{current_time}} Genova: ")
         return text
 
     assert "call get_weather" in prompt()  # the service has not answered yet

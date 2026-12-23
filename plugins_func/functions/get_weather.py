@@ -3,12 +3,12 @@
 Open-Meteo counts the requests of each IP address, and Render's is shared with many other sites."""
 
 import asyncio
+import time
 from datetime import date, datetime, timedelta, timezone
 from statistics import mode
 from zoneinfo import ZoneInfo
 
 from config.logger import setup_logging
-from core.utils.cache.manager import cache_manager, CacheType
 from plugins_func.functions._shared import DAYS, MAX_S, web_client
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
 from typing import TYPE_CHECKING
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 TAG = __name__
 logger = setup_logging()
+_places, _reports = {}, {}  # already found: city -> place, day and city -> (when, report)
 
 GET_WEATHER_FUNCTION_DESC = {
     "type": "function",
@@ -76,7 +77,7 @@ async def _get_json(client, url, params):
 async def _find_place(client, location):
     """Name, coordinates and time zone of a city, remembered; None when nobody knows it."""
     key = location.strip().lower()
-    place = cache_manager.get(CacheType.LOCATION, key, namespace="coordinates")
+    place = _places.get(key)
     if place:
         return place
     try:
@@ -102,7 +103,9 @@ async def _find_place(client, location):
             "zone": ZoneInfo("Europe/Rome") if address.get("country_code") == "it"
                     else timezone(timedelta(hours=round(longitude / 15))),
         }
-    cache_manager.set(CacheType.LOCATION, key, place, namespace="coordinates")
+    if len(_places) > 100:
+        _places.clear()
+    _places[key] = place
     return place
 
 
@@ -184,7 +187,8 @@ def _report_key(location):
 
 
 def cached_report(location: str):
-    return cache_manager.get(CacheType.WEATHER, _report_key(location))
+    made, report = _reports.get(_report_key(location), (0, None))
+    return report if time.monotonic() - made < 30 * 60 else None
 
 
 async def weather_report(location: str):
@@ -196,7 +200,9 @@ async def weather_report(location: str):
         except Exception as e:
             logger.bind(tag=TAG).error(f"No weather for {location}: {e!r}")
         if report:
-            cache_manager.set(CacheType.WEATHER, _report_key(location), report, ttl=30 * 60)
+            if len(_reports) > 50:
+                _reports.clear()  # the cities of the days before too
+            _reports[_report_key(location)] = time.monotonic(), report
     return report
 
 

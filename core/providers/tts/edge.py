@@ -1,9 +1,5 @@
 import asyncio
-import os
 import re
-import struct
-import uuid
-from datetime import datetime
 from xml.sax.saxutils import escape
 
 import aiohttp
@@ -81,29 +77,16 @@ class TTSProvider(TTSProviderBase):
     """Edge TTS over connections that stay open between sentences. It asks for Opus, which goes to
     the board as it is: decoding MP3 with ffmpeg and encoding again took 1 s per sentence on Render."""
 
-    TTS_PARAM_CONFIG = [
-        ("ttsVolume", "volume", 0, 100, 50, int),
-        ("ttsRate", "speech_rate", -100, 100, 0, int),
-        ("ttsPitch", "pitch_rate", -100, 100, 0, int),
-    ]
-
-    def __init__(self, config, delete_audio_file):
-        super().__init__(config, delete_audio_file)
-        self.audio_file_type = "p3"  # Opus packets, each after its length (core/utils/p3.py)
+    def __init__(self, config):
+        super().__init__()
         self.volume = int(config.get("volume") or 50)
-        self.speech_rate = int(config.get("rate") or 0)
-        self.pitch_rate = int(config.get("pitch") or 0)
-        self._apply_percentage_params(config)
-        self.set_voice(config.get("private_voice") or config.get("voice"), self.pitch_rate, self.speech_rate)
+        self.set_voice(config.get("voice"), int(config.get("pitch") or 0), int(config.get("rate") or 0))
         self._session = None
         self._idle = []  # open connections: Edge closes them after about 30 s without requests
 
     def set_voice(self, voice, pitch, rate):
-        self.voice, self.pitch_rate, self.speech_rate = voice, pitch, rate
+        self.voice = voice
         self._settings = TTSConfig(voice, f"{rate:+}%", f"{self.volume:+}%", f"{pitch:+}Hz", "SentenceBoundary")
-
-    def generate_filename(self, extension=".p3"):
-        return os.path.join(self.output_file, f"tts-{datetime.now().date()}@{uuid.uuid4().hex}{extension}")
 
     async def _connect(self):
         if self._session is None:
@@ -123,7 +106,7 @@ class TTSProvider(TTSProviderBase):
         asyncio.run_coroutine_threadsafe(open_one(), self.conn.loop)
 
     async def _speak(self, text, put):
-        """Gives put the packets of the speech, each after its length (p3), as soon as they arrive."""
+        """Gives put the packets of the speech, as soon as they arrive."""
         ws = self._idle.pop() if self._idle else await self._connect()
         reader, frames = WebmReader(), []
         silence = 0 if "Multilingual" in self.voice else EXTRA_SILENCE_FRAMES
@@ -144,7 +127,7 @@ class TTSProvider(TTSProviderBase):
                     break  # the board expects packets of 60 ms: wait for the missing frames
                 packet = join_frames(frames[:n])
                 del frames[:n]
-                put(struct.pack(">BBH", 0, 0, len(packet)) + packet)
+                put(packet)
             if last:
                 return
         raise ConnectionError("Edge closed the connection")
@@ -154,15 +137,6 @@ class TTSProvider(TTSProviderBase):
             # The connections belong to the server's loop, the callers run in worker threads
             asyncio.run_coroutine_threadsafe(
                 asyncio.wait_for(self._speak(piece, put), 10), self.conn.loop).result()
-
-    async def text_to_speak(self, text, output_file):
-        packets = []
-        await asyncio.to_thread(self._make_audio, text, packets.append)
-        if not output_file:
-            return b"".join(packets)
-        os.makedirs(os.path.dirname(output_file), exist_ok=True)
-        with open(output_file, "wb") as f:
-            f.writelines(packets)
 
     def _get_segment_text(self):
         text = "".join(self.tts_text_buff)[self.processed_chars :]
