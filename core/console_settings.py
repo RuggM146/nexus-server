@@ -208,7 +208,8 @@ def device_settings_for(config: dict, device_id) -> dict:
         nexus["wifi"] = {"ssid": pending_wifi["ssid"], "password": pending_wifi.pop("password")}
         pending_wifi["delivered_at"] = time.strftime("%H:%M")
     # The server has moved: the old service sends the board to the new one, which it tries before believing it
-    home, here = (config.get("server") or {}).get("home"), os.environ.get("RENDER_EXTERNAL_URL")
+    home = ((config.get("server") or {}).get("home") or "").rstrip("/")
+    here = os.environ.get("RENDER_EXTERNAL_URL")
     if home and here and here != home:
         nexus["server"] = f"{home}/xiaozhi/ota/"
     return nexus
