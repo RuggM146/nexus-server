@@ -408,7 +408,7 @@ class ConnectionHandler:
                     response_message.append(content_arguments)
                 if bHasError:
                     self.logger.bind(tag=TAG).error(
-                        f"function call error: {content_arguments}"
+                        f"function call error: {len(content_arguments)} characters"
                     )
 
             if not bHasError and len(tool_calls_list) > 0:

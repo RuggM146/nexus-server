@@ -69,7 +69,7 @@ class UnifiedToolHandler:
                 try:
                     arguments = json.loads(arguments) if arguments else {}
                 except json.JSONDecodeError:
-                    self.logger.error(f"无法解析函数参数: {arguments}")
+                    self.logger.error(f"无法解析函数参数: {function_name}, {len(arguments)} characters")
                     return ActionResponse(
                         action=Action.ERROR,
                         response="无法解析函数参数",
