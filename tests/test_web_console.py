@@ -787,7 +787,7 @@ def no_guesses(monkeypatch):
     async def sleep(seconds):
         waits.append(seconds)
 
-    monkeypatch.setattr(web_security, "_guesses", {"failed": 0, "last": 0.0, "waiting": 0})
+    monkeypatch.setattr(web_security, "_guesses", {"failed": 0, "last": 0.0, "waiting": []})
     monkeypatch.setattr(web_security, "asyncio", types.SimpleNamespace(sleep=sleep))
     return waits
 
@@ -832,6 +832,12 @@ def test_sign_in_once_and_be_remembered(board_server, no_guesses, monkeypatch):
             await client.start_server()
             old = {"Cookie": f"nexus={cookie.value}"}
             assert (await client.get("/api/config", headers=old)).status == 200
+            # GitHub was silent at the start: this cookie may have been signed out, and nobody here knows
+            monkeypatch.setattr(web_security.console_settings, "fetch_failed", True)
+            monkeypatch.setattr(web_security, "STARTED", int(now) + 5)
+            assert (await client.get("/api/config", headers=old)).status == 401
+            monkeypatch.setattr(web_security.console_settings, "fetch_failed", False)
+            assert (await client.get("/api/config", headers=old)).status == 200
             issued, counter, signature = cookie.value.split(".")
             for wrong in (f"{int(issued) + 1}.{counter}.{signature}", f"{issued}.1.{signature}", "a.b.c", "è.0.x", f"{issued}.{counter}.è"):
                 assert (await client.get("/api/config", headers={"Cookie": f"nexus={wrong}"})).status == 401
@@ -873,6 +879,38 @@ def test_wrong_passwords_make_the_next_ones_wait(unified, no_guesses):
             assert (await client.post("/api/login", json={"password": "s3cret"})).status == 200  # late, never locked out
             assert (await client.get("/api/config", headers=TOKEN)).status == 200
             assert len(no_guesses) == 7
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_a_flood_of_wrong_passwords_does_not_keep_the_owner_out(unified, no_guesses, monkeypatch):
+    from core import web_security
+
+    async def run():
+        client, held = await _client(make_server(unified, None)), asyncio.Event()
+
+        async def sleep(seconds):
+            await held.wait()
+
+        def login(password, address, claimed):
+            return asyncio.create_task(client.post("/api/login", json={"password": password}, headers={
+                "CF-Connecting-IP": address, "X-Forwarded-For": claimed}))
+
+        try:
+            assert (await login("no", "203.0.113.9", "a")).status == 401
+            monkeypatch.setattr(web_security, "asyncio", types.SimpleNamespace(sleep=sleep))
+            flood = [login("no", "203.0.113.9", str(i)) for i in range(8)]
+            refused, _ = await asyncio.wait(flood, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+            assert {t.result().status for t in refused} == {429}
+            owner = login("s3cret", "198.51.100.7", "a")
+            await asyncio.wait([owner], timeout=0.3)
+            assert not owner.done()  # it waits like the others, it is not refused
+            held.set()
+            assert (await owner).status == 200
+            assert sorted([(await t).status for t in flood]) == [401] * 5 + [429] * 3
+            assert web_security._guesses["waiting"] == []
         finally:
             await client.close()
 

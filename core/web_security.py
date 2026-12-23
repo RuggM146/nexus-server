@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from core import console_settings
+
 ADMIN_TOKEN_ENV = "WEB_ADMIN_TOKEN"
 ADMIN_TOKEN_HEADER = "X-Admin-Token"
 
@@ -133,22 +135,30 @@ def _token() -> str:
 # send wrong passwords, and that must not keep the owner out
 
 GUESS_MAX_WAIT_S = 10
-GUESSES_AT_ONCE = 5
-_guesses = {"failed": 0, "last": 0.0, "waiting": 0}
+GUESSES_AT_ONCE = 5  # for each address: a flood of tries must not take the owner's place
+# shortcut: somebody with many addresses can still fill this, group them by network if it ever happens
+GUESSES_IN_ALL = 200
+_guesses = {"failed": 0, "last": 0.0, "waiting": []}  # waiting: the addresses
 
 
-async def right_password(given: str) -> bool | None:
+def _caller(request: web.Request) -> str:
+    # Cloudflare, in front of Render, writes this itself; X-Forwarded-For keeps what the client put there
+    return request.headers.get("CF-Connecting-IP") or request.remote or ""
+
+
+async def right_password(request: web.Request, given: str) -> bool | None:
     """None: too many tries are already waiting for their answer."""
     if time.monotonic() - _guesses["last"] > 15 * 60:
         _guesses["failed"] = 0
     if _guesses["failed"]:
-        if _guesses["waiting"] >= GUESSES_AT_ONCE:
+        caller, waiting = _caller(request), _guesses["waiting"]
+        if waiting.count(caller) >= GUESSES_AT_ONCE or len(waiting) >= GUESSES_IN_ALL:
             return None
-        _guesses["waiting"] += 1
+        waiting.append(caller)
         try:  # before looking at the password: the right one must not answer sooner than the wrong ones
             await asyncio.sleep(min(GUESS_MAX_WAIT_S, 0.5 * 2 ** min(_guesses["failed"] - 1, 5)))
         finally:
-            _guesses["waiting"] -= 1
+            waiting.remove(caller)
     right = hmac.compare_digest(given.encode("utf-8", "replace"), _token().encode("utf-8"))
     if right:
         _guesses["failed"] = 0
@@ -164,6 +174,7 @@ async def right_password(given: str) -> bool | None:
 CONFIG = web.AppKey("config", dict)
 SESSION_S = 90 * 24 * 3600
 SESSION_RENEW_S = 24 * 3600
+STARTED = int(time.time())
 
 
 @functools.lru_cache(maxsize=2)
@@ -193,6 +204,8 @@ def session_age(request: web.Request) -> int | None:
     issued, counter, signature = parts
     if not hmac.compare_digest(signature, _sign(issued, counter)) or counter != str(_session_counter(request)):
         return None
+    if console_settings.fetch_failed and int(issued) < STARTED:
+        return None  # the counter may be an old one: this cookie may have been signed out since
     age = int(time.time()) - int(issued)
     return age if age < SESSION_S else None
 
@@ -224,7 +237,7 @@ async def check_admin(request: web.Request):
     if session_age(request) is not None:
         return None
     given = request.headers.get(ADMIN_TOKEN_HEADER, "")
-    if given and await right_password(given):
+    if given and await right_password(request, given):
         return None
     return refusal(401, "unauthorized", "Accesso scaduto o password errata: entra di nuovo.")
 

@@ -162,7 +162,7 @@ class UnifiedServer:
             return web.json_response({"success": False, "error": "Scrivi la password."}, status=400)
         if not os.environ.get("WEB_ADMIN_TOKEN", "").strip():
             return await check_admin(request) or web.json_response({"success": True})
-        right = await right_password(password)
+        right = await right_password(request, password)
         if right is None:
             return web.json_response(
                 {"success": False, "error": "Troppi tentativi insieme: riprova tra qualche secondo."}, status=429)
