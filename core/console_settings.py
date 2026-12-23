@@ -63,7 +63,7 @@ TOOL_CATALOG = [
     {"id": "get_weather", "name": "Meteo",
      "description": "«Che tempo fa domani?» Oggi e i prossimi 7 giorni, per la città della scheda o qualsiasi altra (Open-Meteo o MET Norway)."},
     {"id": "play_radio", "name": "Radio",
-     "description": "«Metti Radio Deejay», «accendi la radio», «metti il suono della pioggia». Le radio italiane e del mondo (Radio Browser), più pioggia, mare e rumore bianco. Si ferma con il tasto centrale K2."},
+     "description": "«Metti Radio Deejay», «accendi la radio». Le radio italiane e del mondo (Radio Browser). Si ferma con il tasto centrale K2."},
     {"id": "play_podcast", "name": "Podcast",
      "description": "«Metti l'ultima puntata del podcast Indagini». La più recente, o quella di cui dici il titolo (elenco di Apple Podcasts). Si ferma con il tasto centrale K2."},
     {"id": "get_news", "name": "Notizie",

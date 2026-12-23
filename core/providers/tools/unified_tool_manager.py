@@ -95,7 +95,7 @@ class ToolManager:
                 )
 
             # 执行工具
-            private = tool_name.startswith(("self_memory_", "self_alarm_"))  # stays out of the log
+            private = tool_name.startswith(("self_memory_", "self_alarm_", "self_reminder_", "self_date_"))  # stays out of the log
             self.logger.info(f"执行工具: {tool_name}，参数: {'...' if private else arguments}")
             result = await executor.execute(self.conn, tool_name, arguments)
             self.logger.debug(f"工具执行结果: {result}")

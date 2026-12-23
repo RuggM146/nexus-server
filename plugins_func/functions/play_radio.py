@@ -17,7 +17,7 @@ PLAY_RADIO_DESC = {
         "name": "play_radio",
         "description": (
             "Accende una radio via internet, italiana o del mondo: \"metti Radio Deejay\", "
-            "\"accendi la radio\". Anche suoni per rilassarsi: pioggia, mare, rumore bianco. "
+            "\"accendi la radio\". Suoni per rilassarsi o dormire (pioggia, mare, rumore bianco) solo se non hai self_sleep_play. "
             "Si ferma premendo il tasto centrale della scheda."
         ),
         "parameters": {

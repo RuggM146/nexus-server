@@ -266,8 +266,8 @@ async def call_mcp_tool(
         "params": {"name": actual_name, "arguments": arguments},
     }
 
-    # What the user asked to remember and the alarms stay out of the log
-    private = actual_name.startswith(("self.memory.", "self.alarm."))
+    # What the user asked to remember stays out of the log
+    private = actual_name.startswith(("self.memory.", "self.alarm.", "self.reminder.", "self.date."))
     logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}，参数: {'...' if private else args}")
     await send_mcp_message(conn, payload)
 

@@ -406,3 +406,18 @@ def test_yes_to_the_question_after_the_alarm(plugins, monkeypatch):
     # The panel shows the question, not the note for the model
     assert [m["content"] for m in chat_history.get_chat_history()] == [ALARM_QUESTION]
     assert [m["content"] for m in chat_history._transcript(conn.dialogue)] == [ALARM_QUESTION]
+
+
+def test_the_first_start_asks_the_name(plugins, monkeypatch):
+    from core import chat_history
+    from core.handle.nexusEvents import FIRST_QUESTION, handle_event
+    from core.utils.dialogue import Dialogue
+
+    monkeypatch.setattr(chat_history, "_history", chat_history.deque(maxlen=50))
+    conn = _conn()
+    conn.dialogue, conn.config = Dialogue(), {"nexus_device": {"wake_word": "ehi socrate"}}
+    asyncio.run(handle_event(conn, {"type": "nexus", "event": "first_start"}))
+    note, question = conn.dialogue.dialogue
+    assert question.content == FIRST_QUESTION == "Eccomi, sono collegato! Come ti chiami?"
+    assert all(text in note.content for text in ("self_memory_add", "ehi socrate", "K2"))
+    assert [m["content"] for m in chat_history.get_chat_history()] == [FIRST_QUESTION]

@@ -384,7 +384,7 @@ def conversation(monkeypatch):
                 sentence_id=None, intent_type="function_call", current_speaker=None, introduced_speakers=set(),
                 system_introduced_speakers=set(), features={"emoji": False}, conn_from_mqtt_gateway=False, calling=False,
                 close_after_chat=False, report_queue=connection.queue.Queue(), report_tts_enable=False, report_asr_enable=False,
-                chat_history_conf=0, read_config_from_api=False, cmd_exit=[], last_activity_time=0, headers={}, marks={},
+                chat_history_conf=0, read_config_from_api=False, cmd_exit=[], last_activity_time=0, headers={}, question_time=0, marks={},
                 func_handler=types.SimpleNamespace(get_functions=lambda: [], handle_llm_function_call=call),
             )
             conn.dialogue.put(connection.Message(role="system", content="Sei Nexus.\n<memory>\n</memory>"))
@@ -552,7 +552,8 @@ def test_what_is_said_stays_out_of_the_log(conversation):
     assert log.lines and "Anna" not in log.lines
 
 
-@pytest.mark.parametrize("name, private", [("self.alarm.set_alarm", True), ("self.memory.add", True), ("self.music.play", False)])
+@pytest.mark.parametrize("name, private", [("self.alarm.set_alarm", True), ("self.memory.add", True),
+                                           ("self.reminder.add", True), ("self.date.add", True), ("self.music.play", False)])
 def test_alarms_and_memories_stay_out_of_the_log(stubs, monkeypatch, name, private):
     from core.providers.tools import unified_tool_manager
     from core.providers.tools.device_mcp import mcp_handler
@@ -596,6 +597,44 @@ def test_cut_arguments_go_back_to_the_model_with_the_memories(conversation):
     assert all("[4] Ama i \\1 backslash" in dialogue[0]["content"] for dialogue in model.asked)
     call, result = model.asked[1][-2:]
     assert call["tool_calls"][0]["function"]["arguments"] == "{}" and "incomplete" in result["content"]
+
+
+def test_a_reminder_is_spoken_and_can_be_put_off(conversation):
+    log = _KeptLog()
+
+    async def scenario(conn):
+        from core.handle.textHandle import handleTextMessage
+
+        conn.logger, voice, conn.tts = log, conn.tts, None  # just connected: the voice is not ready yet
+        await handleTextMessage(conn, json.dumps({"type": "nexus", "event": "reminder", "id": 1, "text": "chiamare  la mamma"}))
+        await asyncio.sleep(0.15)
+        conn.tts = voice
+        await conn.until(lambda: _stops(conn))
+        await _ask(conn, "Ricordamelo tra dieci minuti")
+        await conn.until(lambda: len(_stops(conn)) == 2)
+
+    model = _Model(["Va bene."])
+    conn = conversation(model, scenario)
+    spoken = [m.get("state") for m in conn.received if isinstance(m, dict)]
+    assert spoken[:3] == ["start", "sentence_start", "stop"] and _said(conn) == "PV"
+    note, said, question = [m["content"] for m in model.asked[0][1:]]
+    assert "self_reminder_add" in note and (said, question) == ("Promemoria: chiamare la mamma.", "Ricordamelo tra dieci minuti")
+    assert log.lines and "mamma" not in log.lines
+
+
+def test_a_reminder_gives_way_to_a_question(conversation):
+    async def scenario(conn):
+        from core.handle.nexusEvents import handle_event
+
+        voice, conn.tts = conn.tts, None
+        await handle_event(conn, {"event": "reminder", "text": "la spesa"})
+        await asyncio.sleep(0.05)
+        conn.tts = voice
+        await _ask(conn, "Che ore sono?")
+        await conn.until(lambda: _stops(conn))
+        await conn.reminder_task
+
+    assert _said(conversation(_Model(["Le tre."]), scenario)) == "L"
 
 
 def test_a_voice_in_trouble_frees_its_thread(stubs):
