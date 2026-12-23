@@ -68,3 +68,14 @@ def test_finished_chats_are_archived(monkeypatch):
     assert [[m["content"] for m in c["messages"]] for c in chats] == [
         ["Ciao", "Salve"], ["Chi sei?", "Sono Socrate."]]
     assert all(c["ended"] for c in chats)
+
+
+def test_the_present_time_stands_beside_the_question_only():
+    dialogue = Dialogue()
+    dialogue.put(Message(role="system", content="Now: {{current_time}}"))
+    _talk(dialogue, "Che ore sono?", "Sono le tredici e ventotto.")
+    dialogue.put(Message(role="user", content="E adesso?"))
+    now = dialogue.get_llm_dialogue()[0]["content"].removeprefix("Now: ")
+    asked = [m["content"] for m in dialogue.get_llm_dialogue() if m["role"] == "user"]
+    assert asked == ["esempio", "Che ore sono?", f"[{now}] E adesso?"]
+    assert dialogue.dialogue[-1].content == "E adesso?"  # not in the chat that is kept

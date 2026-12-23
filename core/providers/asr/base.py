@@ -73,7 +73,7 @@ class ASRProviderBase(ABC):
 
             # 如果没有语音，且之前也没有声音，缓存部分音频
             if not audio_have_voice and not conn.client_have_voice:
-                conn.asr_audio = conn.asr_audio[-10:]
+                conn.asr_audio = conn.asr_audio[-30:]  # 1.8 s: a soft or far voice is noticed late
                 return
 
             # The text is asked for at the first pause, so it is ready when the pause turns out to be

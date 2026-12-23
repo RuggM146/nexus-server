@@ -113,9 +113,8 @@ class Dialogue:
             full_prompt = system_message.content
 
             # 替换时间占位符
-            full_prompt = full_prompt.replace(
-                "{{current_time}}", datetime.now().strftime("%A %d %B %Y, %H:%M")
-            )
+            now = datetime.now().strftime("%A %d %B %Y, %H:%M")
+            full_prompt = full_prompt.replace("{{current_time}}", now)
 
             # 填充记忆
             if memory_str is not None:
@@ -166,5 +165,10 @@ class Dialogue:
         complete_actual = self._ensure_tool_calls_complete(actual_messages)
         for m in complete_actual:
             self.getMessages(m, dialogue)
+
+        # The small model tells the time of an earlier answer: beside the question it reads the right one
+        asked = next((m for m in reversed(dialogue) if m["role"] == "user"), None)
+        if system_message and asked and isinstance(asked.get("content"), str):
+            asked["content"] = f"[{now}] {asked['content']}"
 
         return dialogue
