@@ -591,6 +591,21 @@ def test_a_late_tool_does_not_speak_in_the_next_answer(conversation):
     assert [m.content for m in conn.dialogue.dialogue[1:]] == ["Metti la radio", "Che ore sono?", "Le tre."]
 
 
+def test_called_after_two_quiet_minutes_it_listens(conversation):
+    """The channel is still open: the silence before the call is not a reason to say goodbye."""
+    async def scenario(conn):
+        from core.handle.receiveAudioHandle import no_voice_close_connect
+        from core.handle.textHandler.listenMessageHandler import ListenTextMessageHandler
+
+        conn.last_activity_time, conn.loudest = (time.time() - 130) * 1000, 0
+        conn.reset_audio_states = lambda: None
+        await ListenTextMessageHandler().handle(conn, {"state": "start", "mode": "auto"})
+        await no_voice_close_connect(conn, False)
+        await asyncio.sleep(0.05)
+
+    assert conversation(_Model(["Ciao."]), scenario).received == []
+
+
 @pytest.mark.parametrize("words", ["Basta.", "Basta così!", "Stop", "Spegniti.", "Fermati."])
 def test_a_spoken_exit_ends_the_answer_before_it_closes(conversation, words):
     """The board takes a channel closed after "start" and before "stop" for a server that has died."""

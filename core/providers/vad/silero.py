@@ -83,6 +83,8 @@ class VADProvider(VADProviderBase):
                 conn._vad_state = state
                 conn._vad_context = audio_input[:, -64:]
                 speech_prob = out.item()
+                conn.vad_peak = max(conn.vad_peak, speech_prob)
+                conn.loudest = max(conn.loudest, int(np.abs(audio_int16.astype(np.int32)).max()))
 
                 # 双阈值判断
                 if speech_prob >= self.vad_threshold:

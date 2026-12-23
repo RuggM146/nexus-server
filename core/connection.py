@@ -79,6 +79,7 @@ class ConnectionHandler:
         self.client_audio_buffer = bytearray()
         self.client_have_voice = False
         self.client_voice_window = deque(maxlen=5)
+        self.vad_peak, self.loudest = 0.0, 0  # of this listening, for the log: why somebody was not heard
         self.last_activity_time = 0.0  # 统一的活动时间戳（毫秒）
         self.vad_silence_ms = 0  # silence since the last voice, in audio time
         self.client_voice_stop = False

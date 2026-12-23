@@ -27,7 +27,11 @@ class ListenTextMessageHandler(TextMessageHandler):
             )
         if msg_json["state"] == "start":
             # 设备从播放模式切回录音模式,清除所有音频状态和缓冲区
+            if conn.loudest:
+                conn.logger.bind(tag=TAG).info(f"Last listening: loudest {conn.loudest}, voice {conn.vad_peak:.2f}")
+            conn.vad_peak, conn.loudest = 0.0, 0
             conn.reset_audio_states()
+            conn.last_activity_time = time.time() * 1000  # or, called after two minutes, it says goodbye
         elif msg_json["state"] == "stop":
             # 收到stop但asr未初始化，跳过处理
             if conn.asr is None:
