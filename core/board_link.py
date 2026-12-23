@@ -1,18 +1,20 @@
 """The link with the board: who it is, a copy of its document, and the commands for it.
 
-The board owns the document (alarms, memories, night, settings) because this server's disk is
+The board owns the document (alarms, reminders, memories, dates, night, settings) because this server's disk is
 wiped at every restart and its repository is public: here it stays in memory only, and is never
 logged. The board asks for its commands with POST /xiaozhi/board/sync, which waits up to 25 s for
 one; the panel's writes become commands and wait a little for the board's own answer.
 """
 
 import asyncio
+import functools
 import hashlib
 import hmac
 import itertools
 import json
 import re
 import time
+from datetime import date, timedelta
 
 from aiohttp import web
 
@@ -27,11 +29,11 @@ CONFIRM_S = 8  # how long the panel waits for the board to say it is done
 COMMAND_LIFE_S = 10 * 60
 MAX_COMMANDS = 20
 
-MAX_ALARMS = 10
-MAX_MEMORIES = 40
 MEMORY_BYTES = 200
-LABEL_BYTES = 60
-DOC_BYTES = 6000
+REMINDER_BYTES = 160
+LABEL_BYTES = 60  # also a date's name and the song of an alarm
+DOC_BYTES = 7800
+DATES_AHEAD = 7  # days, for the prompt
 
 
 class Board:
@@ -85,14 +87,20 @@ class Board:
         self.config["nexus_board"] = {"id": device_id, "key_sha256": digest,
                                       "enrolled_at": time.strftime("%Y-%m-%d %H:%M")}
         self._pairing_until = 0.0
-        self.saved = self.refused = self.doc = self.rev = None
-        self.state = {}
-        self._commands.clear()  # they were for the other board
+        self.saved = self.refused = None
+        self._forget()
 
         async def save():
             self.saved = (await self._save())["persisted"]
 
         self._saving = asyncio.create_task(save())  # kept: a task nobody holds can vanish
+
+    def _forget(self):
+        """Another board, or one that has become a gift: nothing of before stays, nor a command for later."""
+        self.doc = self.rev = None
+        self.state = {}
+        self._commands.clear()
+        self._last_sync = self._doc_asked = float("-inf")
 
     # ---- The board's poll
 
@@ -120,6 +128,8 @@ class Board:
             command = self._commands.pop(result.get("id"), None)
             if command and not command["done"].done():
                 command["done"].set_result((result.get("ok") is True, str(result.get("msg") or "")))
+            if command and command["cmd"] == "gift.prepare" and result.get("ok") is True:
+                self._forget()  # and it answers at once: the board erases only then
 
         if self._waiter:
             self._waiter.set()  # the newest poll wins: the older one is a dead connection
@@ -160,6 +170,11 @@ class Board:
     def connected(self) -> bool:
         return time.monotonic() - self._last_sync < CONNECTED_S
 
+    def outdated(self) -> bool:
+        """A firmware before 3.1: no reminders, dates, sleep sounds nor gift mode."""
+        numbers = re.findall(r"\d+", console_settings.board_state["version"] or "")
+        return bool(numbers) and [int(n) for n in numbers[:2]] < [3, 1]
+
     async def run(self, cmd: str, args: dict) -> tuple[int, dict]:
         """Sends a command and tells what the board made of it: HTTP status and answer."""
         if not self.connected():
@@ -186,14 +201,20 @@ class Board:
     # ---- What the rest of the server reads
 
     def memory_prompt(self) -> str | None:
-        """The memories for the model's <memory> block, with the numbers its tools need."""
+        """The model's <memory> block: the memories, with the numbers its tools need, and the coming dates."""
         doc = self.doc  # once: this runs in the chat's thread
-        return doc and "\n".join(f"[{m.get('id')}] {' '.join(m['text'].split())}" for m in doc["memory"])
+        if doc is None:
+            return None
+        lines = [f"[{m.get('id')}] {' '.join(m['text'].split())}" for m in doc["memory"]]
+        if dates := coming_dates(doc["dates"], date.today()):
+            lines += [f"Dates to remember, today and in the next {DATES_AHEAD} days:", *dates]
+        return "\n".join(lines)
 
     def summary(self) -> dict:
         board = self.config.get("nexus_board") or {}
         return {
             "connected": self.connected(), "seen_at": self.seen_at, "fw": console_settings.board_state["version"],
+            "outdated": self.outdated(),
             "state": self.state, "settings": self.doc and self.doc["settings"],
             "pairing": {
                 "enrolled": bool(board), "settings_read": console_settings.settings_read, "device_id": board.get("id"), "enrolled_at": board.get("enrolled_at"),
@@ -212,7 +233,26 @@ def _readable(doc: dict) -> dict:
         return doc[key] if isinstance(doc.get(key), dict) else {}
 
     return {"alarms": items("alarms"), "memory": [m for m in items("memory") if isinstance(m.get("text"), str)],
+            "reminders": items("reminders"), "dates": items("dates"),
             "night": part("night"), "settings": part("settings")}
+
+
+def _falls_on(item: dict, day: date) -> bool:
+    """29 February counts on the 28th in the years without it."""
+    wanted, found = (item.get("m"), item.get("d")), (day.month, day.day)
+    return wanted == found or (wanted, found) == ((2, 29), (2, 28)) and (day + timedelta(days=1)).day == 1
+
+
+def coming_dates(dates: list, today: date) -> list:
+    """The yearly dates from today on, a line each, with the age when the year is known."""
+    lines = []
+    for ahead in range(DATES_AHEAD + 1):
+        day = today + timedelta(days=ahead)
+        for item in (item for item in dates if _falls_on(item, day)):
+            when = "today" if ahead == 0 else "tomorrow" if ahead == 1 else f"{day:%A %d %B}"
+            years = day.year - (item.get("y") or day.year)
+            lines.append(f"- {when}: {' '.join(str(item.get('name')).split())}" + (f" ({years} years)" if years > 0 else ""))
+    return lines
 
 
 # ---- The panel's requests turned into commands. A ValueError is the answer for the user
@@ -256,22 +296,57 @@ def _id(data, items, name):
     return data["id"]
 
 
+def _own_id(data):
+    return {"id": _number(data, "id", "Numero", 1, 9999)} if data.get("id") is not None else {}
+
+
 def _alarm(data: dict) -> dict:
     return {
-        **({"id": _number(data, "id", "Sveglia", 1, 9999)} if data.get("id") is not None else {}),
+        **_own_id(data),
         "h": _number(data, "h", "Ora", 0, 23), "m": _number(data, "m", "Minuti", 0, 59),
         "days": _number(data, "days", "Giorni", 0, 127, 0), "on": _choice(data, "on", "Accesa", ON_OFF, True),
-        "sound": _choice(data, "sound", "Suono", ("classic", "medium", "soft"), "classic"),
+        "sound": _choice(data, "sound", "Suono", ("classic", "medium", "soft", "song"), "classic"),
+        "song": _text(data, "song", "Canzone", LABEL_BYTES),
+        "gradual": _choice(data, "gradual", "Sveglia graduale", ON_OFF, False),
         "label": _text(data, "label", "Etichetta", LABEL_BYTES),
         "morning": _choice(data, "morning", "Domanda del mattino", ON_OFF, False),
     }
 
 
 def _memory(data: dict) -> dict:
+    return {**_own_id(data), "text": _text(data, "text", "Ricordo", MEMORY_BYTES, 1)}
+
+
+def _reminder(data: dict) -> dict:
+    days = _number(data, "days", "Giorni", 0, 127, 0)
+    day = "" if days else str(data.get("date"))
+    try:
+        if not days and not (re.fullmatch(r"\d{4}-\d\d-\d\d", day) and date.fromisoformat(day)):
+            raise ValueError
+    except ValueError:
+        raise ValueError("Giorno: scegli una data, o i giorni in cui si ripete.") from None
     return {
-        **({"id": _number(data, "id", "Ricordo", 1, 9999)} if data.get("id") is not None else {}),
-        "text": _text(data, "text", "Ricordo", MEMORY_BYTES, 1),
+        **_own_id(data), "text": _text(data, "text", "Promemoria", REMINDER_BYTES, 1), "date": day,
+        "h": _number(data, "h", "Ora", 0, 23), "m": _number(data, "m", "Minuti", 0, 59),
+        "days": days, "on": _choice(data, "on", "Acceso", ON_OFF, True),
     }
+
+
+def _is_over(reminder: dict) -> bool:
+    return bool(reminder["date"]) and "{date}T{h:02}:{m:02}".format(**reminder) <= time.strftime("%Y-%m-%dT%H:%M")
+
+
+def _date(data: dict) -> dict:
+    result = {
+        **_own_id(data), "name": _text(data, "name", "Nome", LABEL_BYTES, 1),
+        "d": _number(data, "d", "Giorno", 1, 31), "m": _number(data, "m", "Mese", 1, 12),
+        "y": _number(data, "y", "Anno", 1900, 2100) if data.get("y") else 0,
+    }
+    try:
+        date(result["y"] or 2000, result["m"], result["d"])  # 2000 had a 29 February
+    except ValueError:
+        raise ValueError("Questo giorno non esiste: controlla giorno, mese e anno.") from None
+    return result
 
 
 def _night(data: dict) -> dict:
@@ -301,23 +376,36 @@ def _doc_of(board: Board) -> dict:
     return board.doc
 
 
-def save_alarm(board: Board, data: dict):
-    alarms = _doc_of(board)["alarms"]
+def _needs_31(board: Board):
+    if board.outdated():
+        raise ValueError("Serve il firmware 3.1.")
+
+
+# The lists of the document: what makes an item of each, how to call one that is gone, how many fit
+LISTS = {
+    "alarms": (_alarm, "Questa sveglia", 10), "memory": (_memory, "Questo ricordo", 40),
+    "reminders": (_reminder, "Questo promemoria", 20), "dates": (_date, "Questa data", 30),
+}
+
+
+def save_item(part: str, board: Board, data: dict):
+    make, name, most = LISTS[part]
+    if part in ("reminders", "dates"):
+        _needs_31(board)
+    items = _doc_of(board)[part]
     if data.get("id") is not None:  # a switch sends only what it changes
-        _id(data, alarms, "Questa sveglia")
-        data = {**next(a for a in alarms if a.get("id") == data["id"]), **data}
-    elif len(alarms) >= MAX_ALARMS:
-        raise ValueError(f"Ci sono già {MAX_ALARMS} sveglie: cancellane una.")
-    return "alarms.save", _alarm(data)
+        _id(data, items, name)
+        data = {**next(i for i in items if i.get("id") == data["id"]), **data}
+    elif len(items) >= most:
+        raise ValueError(f"Ce ne stanno al massimo {most}: prima cancella qualcosa.")
+    item = make(data)
+    if part == "reminders" and item["on"] and _is_over(item):
+        raise ValueError("Quel momento è già passato: scegli un altro giorno o un'altra ora.")
+    return f"{part}.save", item
 
 
-def save_memory(board: Board, data: dict):
-    memories = _doc_of(board)["memory"]
-    if data.get("id") is not None:
-        _id(data, memories, "Questo ricordo")
-    elif len(memories) >= MAX_MEMORIES:
-        raise ValueError(f"Ci sono già {MAX_MEMORIES} ricordi: cancellane uno.")
-    return "memory.save", _memory(data)
+def delete_item(part: str, board: Board, data: dict):
+    return f"{part}.delete", {"id": _id(data, _doc_of(board)[part], LISTS[part][1])}
 
 
 def restore(board: Board, data: dict):
@@ -325,10 +413,12 @@ def restore(board: Board, data: dict):
     if not isinstance(doc, dict):
         raise ValueError("Questo file non è una copia dei dati di Nexus.")
     doc = _readable(doc)
-    if len(doc["alarms"]) > MAX_ALARMS or len(doc["memory"]) > MAX_MEMORIES:
-        raise ValueError("La copia contiene troppe sveglie o troppi ricordi.")
-    doc = {"alarms": [_alarm(a) for a in doc["alarms"]], "memory": [_memory(m) for m in doc["memory"]],
+    if any(len(doc[part]) > most for part, (_, _, most) in LISTS.items()):
+        raise ValueError("La copia contiene troppe cose: sveglie, promemoria, ricordi o date.")
+    doc = {**{part: [make(item) for item in doc[part]] for part, (make, _, _) in LISTS.items()},
            "night": _night(doc["night"]), "settings": _settings(doc["settings"]) if doc["settings"] else {}}
+    for reminder in doc["reminders"]:
+        reminder["on"] = reminder["on"] and not _is_over(reminder)
     if len(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()) > DOC_BYTES:
         raise ValueError("La copia è troppo grande per la memoria di Nexus.")
     return "doc.restore", {"doc": doc}
@@ -351,18 +441,30 @@ def music(board: Board, data: dict):
     return f"music.{action}", args
 
 
+def sleep(board: Board, data: dict):
+    _needs_31(board)
+    if _choice(data, "action", "Comando", ("play", "stop")) == "stop":
+        return "sleep.stop", {}
+    return "sleep.play", {"sound": _choice(data, "sound", "Suono", ("rain", "waves", "noise")),
+                          "minutes": _number(data, "minutes", "Minuti", 5, 180, 30)}
+
+
+def gift(board: Board, data: dict):
+    _needs_31(board)
+    if data.get("confirm") != "REGALO":
+        raise ValueError("Per confermare scrivi REGALO, tutto maiuscolo.")
+    return "gift.prepare", {"wifi": _choice(data, "wifi", "Wi-Fi", ON_OFF)}
+
+
 # Path -> how its body becomes a command. The panel's page reads the result with a GET
 COMMAND_ROUTES = {
-    "/api/alarms": save_alarm,
-    "/api/alarms/delete": lambda board, data: (
-        "alarms.delete", {"id": _id(data, _doc_of(board)["alarms"], "Questa sveglia")}),
+    **{f"/api/{part}": functools.partial(save_item, part) for part in LISTS},
+    **{f"/api/{part}/delete": functools.partial(delete_item, part) for part in LISTS},
     "/api/alarms/stop": lambda board, data: ("alarm.stop", {}),
-    "/api/memory": save_memory,
-    "/api/memory/delete": lambda board, data: (
-        "memory.delete", {"id": _id(data, _doc_of(board)["memory"], "Questo ricordo")}),
     "/api/memory/clear": lambda board, data: ("memory.clear", {}),
     "/api/night": lambda board, data: ("night.set", _night({**_doc_of(board)["night"], **data})),
     "/api/music": music,
+    "/api/sleep": sleep,
     "/api/board/settings": lambda board, data: ("settings.set", _settings(data)),
     "/api/board/volume": lambda board, data: ("volume.set", {"volume": _number(data, "volume", "Volume", 0, 100)}),
     "/api/restore": restore,

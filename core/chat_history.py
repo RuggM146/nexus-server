@@ -86,6 +86,12 @@ def start_new_chat(device_id, persona, dialogue):
     dialogue.dialogue[:] = [m for m in dialogue.dialogue if m.role == "system" or m.is_temporary]
 
 
+def forget_chats():
+    """"Prepara il regalo": who receives Nexus must not find what its old owner said."""
+    for chats in (_history, _chats, _archive):
+        chats.clear()
+
+
 def list_chats():
     """Ongoing chats first, then the archive, newest first."""
     ongoing = [{"device_id": d, "persona": (p or "")[:80], "ended": None, "messages": _transcript(dlg)}

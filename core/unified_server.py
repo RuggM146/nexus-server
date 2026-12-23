@@ -11,7 +11,7 @@ from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
 from core.connection import ConnectionHandler
 from core.utils.modules_initialize import initialize_modules
-from core.chat_history import get_chat_history, list_chats, record_chat_message
+from core.chat_history import forget_chats, get_chat_history, list_chats, record_chat_message
 from core import board_link, characters, console_settings, quota
 from core.console_settings import save_settings
 from core.web_security import (
@@ -392,6 +392,14 @@ class UnifiedServer:
         status, answer = await self.board.run(command, arguments)
         return web.json_response(answer, status=status)
 
+    def prepare_gift(self, board, data):
+        """"Prepara il regalo": what this server keeps of the old owner goes first, then the board erases its data."""
+        command = board_link.gift(board, data)
+        if board.connected():  # else nothing happens at all, and the answer says so
+            forget_chats()
+            console_settings.pending_wifi.clear()
+        return command
+
     async def handle_get_board(self, request: web.Request) -> web.Response:
         return web.json_response(self.board.summary())
 
@@ -545,11 +553,11 @@ class UnifiedServer:
         # The board's own data: read from the last copy it sent, changed only by the board itself
         app.router.add_get("/api/board", self.handle_get_board)
         app.router.add_post("/api/board/pair", self.handle_pair)
-        for part in ("alarms", "memory", "night"):
+        for part in (*board_link.LISTS, "night"):
             app.router.add_get(f"/api/{part}", functools.partial(self.handle_get_part, part))
         app.router.add_get("/api/music", self.handle_get_music)
         app.router.add_get("/api/backup", self.handle_backup)
-        for path, make in board_link.COMMAND_ROUTES.items():
+        for path, make in {**board_link.COMMAND_ROUTES, "/api/gift": self.prepare_gift}.items():
             app.router.add_post(path, functools.partial(self.handle_board_command, make))
         app.router.add_get("/api/status", self.handle_get_status)
         app.router.add_post("/api/chat", self.handle_post_chat)

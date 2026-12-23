@@ -539,8 +539,10 @@ def test_tool_catalog(unified, tmp_path, monkeypatch):
 
 KEY, OTHER_KEY = "a1" * 32, "b2" * 32
 DOC = {
-    "alarms": [{"id": 1, "h": 7, "m": 0, "days": 31, "on": True, "sound": "classic", "label": "", "morning": True}],
+    "alarms": [{"id": 1, "h": 7, "m": 0, "days": 31, "on": True, "sound": "classic", "song": "", "gradual": False, "label": "", "morning": True}],
     "memory": [{"id": 4, "text": "Si chiama Anna"}],
+    "reminders": [{"id": 2, "text": "Chiamare la mamma", "date": "2099-12-24", "h": 18, "m": 0, "days": 0, "on": True}],
+    "dates": [{"id": 3, "name": "Compleanno di Anna", "d": 24, "m": 3, "y": 1998}],
     "night": {"on": False, "start": "23:00", "end": "07:00", "volume": 30, "leds": "dim"},
     "settings": {"alarm_volume": 100, "led_music": True, "interrupt": True},
 }
@@ -597,7 +599,7 @@ def test_panel_writes_reach_the_board_and_come_back(board_server, monkeypatch):
         done = []
 
         async def sync(**body):
-            res = await client.post("/xiaozhi/board/sync", headers=_headers(), json={"fw": "3.0.0", "rev": 7, **body})
+            res = await client.post("/xiaozhi/board/sync", headers=_headers(), json={"fw": "3.1.0", "rev": 7, **body})
             assert res.status == 200
             return await res.json()
 
@@ -642,10 +644,25 @@ def test_panel_writes_reach_the_board_and_come_back(board_server, monkeypatch):
             assert done[-1]["args"] == {**DOC["alarms"][0], "on": False}
             status, answer = await panel("/api/alarms", {"h": 8, "m": 30}, ok=False)
             assert status == 400 and answer["error"] == "Sveglie piene"
+            assert (await panel("/api/alarms", {"id": 1, "sound": "song", "song": " Caruso ", "gradual": True}))[0] == 200
+            assert done[-1]["args"] == {**DOC["alarms"][0], "sound": "song", "song": "Caruso", "gradual": True}
+            assert await read("/api/reminders") == {"connected": True, "reminders": DOC["reminders"]}
+            assert (await panel("/api/reminders", {"text": "Le chiavi", "h": 8, "m": 5, "days": 3, "date": "2099-01-01"}))[0] == 200
+            assert done[-1]["cmd"] == "reminders.save"
+            assert done[-1]["args"] == {"text": "Le chiavi", "date": "", "h": 8, "m": 5, "days": 3, "on": True}
+            assert (await panel("/api/reminders/delete", {"id": 2}))[0] == 200 and done[-1]["cmd"] == "reminders.delete"
+            assert (await panel("/api/dates", {"name": "San Leone", "d": 29, "m": 2}))[0] == 200
+            assert done[-1]["cmd"] == "dates.save" and done[-1]["args"] == {"name": "San Leone", "d": 29, "m": 2, "y": 0}
+            assert (await panel("/api/sleep", {"action": "play", "sound": "rain"}))[0] == 200
+            assert done[-1]["cmd"] == "sleep.play" and done[-1]["args"] == {"sound": "rain", "minutes": 30}
+            assert (await panel("/api/sleep", {"action": "stop"}))[0] == 200 and done[-1]["cmd"] == "sleep.stop"
             assert (await panel("/api/night", {"on": True}))[0] == 200
             assert done[-1] == {"id": done[-1]["id"], "cmd": "night.set", "args": {**DOC["night"], "on": True}}
             assert (await panel("/api/music", {"action": "stop_in", "minutes": 30}))[0] == 200
             assert (await panel("/api/restore", {"doc": DOC}))[0] == 200 and done[-1]["args"] == {"doc": DOC}
+            over = {**DOC["reminders"][0], "date": "2020-01-01"}  # an old copy: it must not ring now
+            assert (await panel("/api/restore", {"doc": {**DOC, "reminders": [over]}}))[0] == 200
+            assert done[-1]["args"]["doc"]["reminders"] == [{**over, "on": False}]
             assert [c["id"] for c in done] == sorted({c["id"] for c in done})
 
             # A command the board never confirms: said honestly, and sent again only after a while
@@ -691,6 +708,16 @@ def test_the_newest_poll_wins(board_server, monkeypatch):
     ("/api/memory", {"text": "  "}), ("/api/memory", {"text": "x" * 201}), ("/api/memory", {"id": 1, "text": "x"}),
     ("/api/night", {"start": "24:00"}), ("/api/night", {"on": 1}), ("/api/music", {"action": "balla"}),
     ("/api/music", {"action": "mode"}), ("/api/board/settings", {}), ("/api/board/volume", {"volume": 101}),
+    ("/api/alarms", {"h": 7, "m": 0, "song": "x" * 61}), ("/api/alarms", {"h": 7, "m": 0, "gradual": 1}),
+    ("/api/reminders", {"text": "x", "h": 8, "m": 0}), ("/api/reminders", {"text": "x", "h": 8, "m": 0, "date": "2099-02-30"}),
+    ("/api/reminders", {"text": "x", "h": 8, "m": 0, "date": "20990230"}), ("/api/reminders", {"text": "x", "h": 8, "m": 0, "date": "2020-01-01"}),
+    ("/api/reminders", {"text": " ", "h": 8, "m": 0, "days": 1}), ("/api/reminders", {"text": "x" * 161, "h": 8, "m": 0, "days": 1}),
+    ("/api/reminders", {"text": "x", "h": 24, "m": 0, "days": 1}), ("/api/reminders/delete", {"id": 1}),
+    ("/api/dates", {"name": "x", "d": 31, "m": 4}), ("/api/dates", {"name": "x", "d": 29, "m": 2, "y": 1999}),
+    ("/api/dates", {"name": "x", "d": 1, "m": 1, "y": 98}), ("/api/dates", {"name": "", "d": 1, "m": 1}), ("/api/dates", {"name": "x", "d": 1}),
+    ("/api/sleep", {}), ("/api/sleep", {"action": "play", "sound": "tuono"}), ("/api/sleep", {"action": "play", "sound": "rain", "minutes": 200}),
+    ("/api/gift", {"wifi": True}), ("/api/gift", {"confirm": "regalo", "wifi": True}), ("/api/gift", {"confirm": "REGALO"}),
+    ("/api/restore", {"doc": {**DOC, "reminders": DOC["reminders"] * 21}}),
     ("/api/restore", {}), ("/api/restore", {"doc": {**DOC, "memory": [{"id": 1, "text": "x" * 190}] * 40}}),
 ])
 def test_wrong_values_never_reach_the_board(board_server, path, body):
@@ -706,6 +733,99 @@ def test_wrong_values_never_reach_the_board(board_server, path, body):
 
     asyncio.run(run())
     assert not board_server.board._commands
+
+
+def test_an_older_board_hears_nothing_it_does_not_know(board_server, monkeypatch):
+    from core import board_link, console_settings
+
+    monkeypatch.setattr(board_link, "CONFIRM_S", 0.1)
+    board = board_server.board
+
+    async def run():
+        client = await _client(board_server)
+        try:
+            answer = await board.sync({"fw": "3.0.0", "rev": 7, "doc": {k: DOC[k] for k in ("alarms", "memory", "night", "settings")}})
+            assert answer["commands"] == [] and board.summary()["outdated"] is True
+            assert await (await client.get("/api/dates", headers=TOKEN)).json() == {"connected": True, "dates": []}
+            for path, body in (("/api/reminders", DOC["reminders"][0] | {"id": None}), ("/api/dates", DOC["dates"][0] | {"id": None}),
+                               ("/api/sleep", {"action": "stop"}), ("/api/gift", {"confirm": "REGALO", "wifi": True})):
+                res = await client.post(path, json=body, headers=TOKEN)
+                assert res.status == 400 and "firmware 3.1" in (await res.json())["error"]
+            assert not board._commands
+            assert (await client.post("/api/memory", json={"text": "Ama il tè"}, headers=TOKEN)).status == 504  # sent as ever
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    for version, outdated in ((None, False), ("2.10.0", True), ("3.1.0", False), ("3.10.0", False), ("4.0.0", False)):
+        console_settings.board_state["version"] = version
+        assert board.outdated() is outdated
+
+
+def test_a_gift_leaves_nothing_of_the_giver(board_server, monkeypatch):
+    from core import chat_history, console_settings
+    from core.utils.dialogue import Dialogue, Message
+
+    for name in ("_history", "_archive"):
+        monkeypatch.setattr(chat_history, name, chat_history.deque(maxlen=50))
+    monkeypatch.setattr(chat_history, "_chats", {})
+    monkeypatch.setattr(console_settings, "pending_wifi", {"ssid": "Casa", "password": "x" * 8, "device_id": "aa"})
+    board, body = board_server.board, {"confirm": "REGALO", "wifi": True}
+    live, old = Dialogue(), Dialogue()
+    chat_history.restore_dialogue("aa", "p", live)
+    for dialogue in (live, old):
+        dialogue.put(Message(role="user", content="Mi chiamo Anna"))
+    chat_history._archive_chat("aa", "p", old, 0)
+    chats = lambda: chat_history.get_chat_history() + chat_history.list_chats()
+
+    async def run():
+        client = await _client(board_server)
+        try:
+            res = await client.post("/api/gift", json=body, headers=TOKEN)
+            assert res.status == 409 and len(chats()) == 4 and console_settings.pending_wifi  # not connected: nothing happens
+            await board.sync({"fw": "3.1.0", "rev": 7, "doc": DOC})
+            panel = asyncio.create_task(client.post("/api/gift", json=body, headers=TOKEN))
+            while not (commands := (await board.sync({"fw": "3.1.0", "rev": 7}))["commands"]):
+                pass
+            assert (commands[0]["cmd"], commands[0]["args"]) == ("gift.prepare", {"wifi": True})
+            assert chats() == [] and not console_settings.pending_wifi
+            late = asyncio.create_task(board.run("volume.set", {"volume": 5}))
+            await asyncio.sleep(0)
+            monkeypatch.setattr(board_server.board, "_doc_asked", 10**9)
+            done = {"id": commands[0]["id"], "ok": True}
+            answer = await asyncio.wait_for(board.sync({"fw": "3.1.0", "rev": 7, "results": [done]}), 0.15)  # not after 25 s
+            assert answer["commands"] == [] and (await panel).status == 200
+            assert board.doc is None and not board.connected() and not board._commands  # nothing waits for the first start
+            late.cancel()
+            chat_history.save_dialogue("aa", "p", live)  # a conversation that ends late does not come back
+            assert chats() == []
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_the_coming_dates_reach_the_model(board_server):
+    from datetime import date
+    from core import board_link
+
+    dates = [{"id": 1, "name": "Compleanno di  Anna", "d": 24, "m": 3, "y": 1998}, {"id": 2, "name": "Anniversario", "d": 31, "m": 3, "y": 0},
+             {"id": 3, "name": "Festa", "d": 25, "m": 3, "y": 2026}, {"id": 4, "name": "Lontana", "d": 1, "m": 4, "y": 0}]
+    assert board_link.coming_dates(dates, date(2026, 3, 24)) == [
+        "- today: Compleanno di Anna (28 years)", "- tomorrow: Festa", "- Tuesday 31 March: Anniversario"]
+    leap = [{"id": 1, "name": "Leo", "d": 29, "m": 2, "y": 2000}]
+    assert board_link.coming_dates(leap, date(2027, 2, 28)) == ["- today: Leo (27 years)"]
+    assert board_link.coming_dates(leap, date(2028, 2, 28)) == ["- tomorrow: Leo (28 years)"]
+    assert board_link.coming_dates([dates[3]], date(2025, 12, 28)) == []
+    assert board_link.coming_dates([{"name": "Capodanno", "d": 1, "m": 1}], date(2025, 12, 28)) == ["- Thursday 01 January: Capodanno"]
+
+    board = board_server.board
+    assert board.memory_prompt() is None
+    board.doc = {**DOC, "dates": []}
+    assert board.memory_prompt() == "[4] Si chiama Anna"
+    today = date.today()
+    board.doc = {**DOC, "dates": [{"id": 3, "name": "Festa", "d": today.day, "m": today.month, "y": 0}]}
+    assert board.memory_prompt() == "[4] Si chiama Anna\nDates to remember, today and in the next 7 days:\n- today: Festa"
 
 
 def test_only_the_enrolled_board_can_talk(board_server, unified, monkeypatch):
