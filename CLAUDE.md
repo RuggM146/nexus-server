@@ -46,7 +46,7 @@ Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (E
   - `web_search`: Tavily, attivo solo con `TAVILY_API_KEY` su Render.
   - `gioca`: dà al modello le regole del gioco ed estrae il segreto (un modello pensa sempre agli stessi numeri).
   - `nuova_conversazione`. La musica dell'utente sta sulla microSD della scheda (`self.music.*`), non sul server.
-  - Tolto `change_role` (personaggi cinesi). Nessun server MCP esterno attivo: `mcp_server_settings.json` è solo l'esempio di upstream, e il pannello non lo tocca più (un server MCP è un comando eseguito qui).
+  - Di upstream restano solo i pezzi usati: tolti i suoi strumenti (musica, Home Assistant, notizie cinesi, `change_role`), i server MCP esterni (un server MCP è un comando eseguito qui) e il vecchio protocollo IoT: la scheda parla solo MCP.
 - Domanda: la trascrizione parte alla prima pausa di 0,4 s e si butta se la voce riprende (`EARLY_PAUSE_MS` in `core/providers/asr/base.py`); le pause si misurano sull'audio ricevuto, non sull'orologio, così un intoppo della rete non taglia la frase.
 - Voce: ogni frase della risposta va a Edge TTS appena è pronta, fino a 3 in parallelo (`_prefetch`/`_emit_ready` in `core/providers/tts/base.py`), e parte in ordine: una alla volta lasciavano 1-2 s di silenzio tra una frase e l'altra. Edge manda già Opus (`core/providers/tts/edge.py`), girato alla scheda mentre arriva e senza ffmpeg: la conversione da MP3 costava 1 s a frase su Render.
 - Tempi: nel log `Seconds from the question` (modello, prima frase, voce, primo audio) e `Heard in`. Quello che si dice compare solo con `log_level: DEBUG`. Dopo ogni deploy fai una domanda a voce intera e controlla che arrivi audio, non solo testo.

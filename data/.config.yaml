@@ -39,7 +39,6 @@ plugins:
     description: "Ricerca sul web: usala quando l'utente chiede di cercare su internet o fatti recenti che non conosci."
 # Strumenti che l'assistente può usare (la lista sostituisce quella di config.yaml); il
 # catalogo del pannello li accende e spegne (core/console_settings.py, TOOL_CATALOG).
-# Tolto change_role: personaggi cinesi.
 Intent:
   function_call:
     functions:

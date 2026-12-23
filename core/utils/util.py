@@ -642,65 +642,11 @@ def get_vision_url(config: dict) -> str:
     return vision_explain
 
 
-def is_valid_image_file(file_data: bytes) -> bool:
-    """
-    检查文件数据是否为有效的图片格式
-
-    Args:
-        file_data: 文件的二进制数据
-
-    Returns:
-        bool: 如果是有效的图片格式返回True，否则返回False
-    """
-    # 常见图片格式的魔数（文件头）
-    image_signatures = {
-        b"\xff\xd8\xff": "JPEG",
-        b"\x89PNG\r\n\x1a\n": "PNG",
-        b"GIF87a": "GIF",
-        b"GIF89a": "GIF",
-        b"BM": "BMP",
-        b"II*\x00": "TIFF",
-        b"MM\x00*": "TIFF",
-        b"RIFF": "WEBP",
-    }
-
-    # 检查文件头是否匹配任何已知的图片格式
-    for signature in image_signatures:
-        if file_data.startswith(signature):
-            return True
-
-    return False
-
-
 def sanitize_tool_name(name: str) -> str:
     """Sanitize tool names for OpenAI compatibility."""
     # 支持中文、英文字母、数字、下划线和连字符
     return re.sub(r"[^a-zA-Z0-9_\-\u4e00-\u9fff]", "_", name)
 
-
-def validate_mcp_endpoint(mcp_endpoint: str) -> bool:
-    """
-    校验MCP接入点格式
-
-    Args:
-        mcp_endpoint: MCP接入点字符串
-
-    Returns:
-        bool: 是否有效
-    """
-    # 1. 检查是否以ws开头
-    if not mcp_endpoint.startswith("ws"):
-        return False
-
-    # 2. 检查是否包含key、call字样
-    if "key" in mcp_endpoint.lower() or "call" in mcp_endpoint.lower():
-        return False
-
-    # 3. 检查是否包含/mcp/字样
-    if "/mcp/" not in mcp_endpoint:
-        return False
-
-    return True
 
 def get_system_error_response(config: dict) -> str:
     """获取系统错误时的回复

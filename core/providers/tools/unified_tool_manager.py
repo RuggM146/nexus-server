@@ -114,15 +114,3 @@ class ToolManager:
         """刷新工具缓存"""
         self._invalidate_cache()
         self.logger.debug("工具缓存已刷新")
-
-    def get_tool_statistics(self) -> Dict[str, int]:
-        """获取工具统计信息"""
-        stats = {}
-        for tool_type, executor in self.executors.items():
-            try:
-                tools = executor.get_tools()
-                stats[tool_type.value] = len(tools)
-            except Exception as e:
-                self.logger.error(f"获取{tool_type.value}工具统计时出错: {e}")
-                stats[tool_type.value] = 0
-        return stats

@@ -151,8 +151,6 @@ class ConnectionHandler:
         # 处理TTS响应没有文本返回
         self.tts_MessageText = ""
 
-        # iot相关变量
-        self.iot_descriptors = {}
         self.func_handler = None
 
         self.cmd_exit = self.config["exit_commands"]
@@ -799,8 +797,6 @@ class ConnectionHandler:
             self.max_output_size = int(private_config["device_max_output_size"])
         if private_config.get("chat_history_conf", None) is not None:
             self.chat_history_conf = int(private_config["chat_history_conf"])
-        if private_config.get("mcp_endpoint", None) is not None:
-            self.config["mcp_endpoint"] = private_config["mcp_endpoint"]
         if private_config.get("context_providers", None) is not None:
             self.config["context_providers"] = private_config["context_providers"]
 
@@ -845,9 +841,6 @@ class ConnectionHandler:
         """加载统一工具处理器"""
         self.func_handler = UnifiedToolHandler(self)
 
-        # 异步初始化工具处理器
-        if hasattr(self, "loop") and self.loop:
-            asyncio.run_coroutine_threadsafe(self.func_handler._initialize(), self.loop)
 
     def change_system_prompt(self, prompt):
         self.prompt = prompt
@@ -1297,15 +1290,6 @@ class ConnectionHandler:
             if hasattr(self, "aec_audio_cache"):
                 self.aec_audio_cache.clear()
                 self.aec_audio_cache_time.clear()
-
-            # 清理工具处理器资源
-            if hasattr(self, "func_handler") and self.func_handler:
-                try:
-                    await self.func_handler.cleanup()
-                except Exception as cleanup_error:
-                    self.logger.bind(tag=TAG).error(
-                        f"清理工具处理器时出错: {cleanup_error}"
-                    )
 
             # 触发停止事件
             if self.stop_event:
