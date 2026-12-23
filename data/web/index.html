@@ -957,22 +957,29 @@
 
         // ---- Server
 
+        const seen = {};  // path -> its last answer: the server does not send again what has not changed
+
         async function api(path, body) {
+            const known = body === undefined && seen[path];
             const options = { headers: {}, signal: AbortSignal.timeout?.(60000) };
             if (body !== undefined) {
                 options.method = 'POST';
                 options.headers['Content-Type'] = 'application/json';
                 options.body = JSON.stringify(body);
             }
+            if (known) options.headers['If-None-Match'] = known.tag;
             let res, data;
             try {
                 res = await fetch(path, options);
-                data = await (res.headers.get('Content-Type')?.includes('json') ? res.json() : res.text());
+                const text = await res.text(), tag = res.headers.get('ETag');
+                const answer = res.status === 304 ? known : { tag, text, json: res.headers.get('Content-Type')?.includes('json') };
+                if (tag) seen[path] = answer;
+                data = answer.json ? JSON.parse(answer.text) : answer.text;
             } catch {
                 throw new Error('il server non risponde. Controlla la connessione e riprova.');
             }
             if (res.status === 401) location.reload();  // signed out: the server gives the page that asks the password
-            if (!res.ok) {
+            if (!res.ok && res.status !== 304) {
                 const error = new Error(data.reply || data.error || `errore ${res.status} del server. Riprova tra poco.`);
                 throw Object.assign(error, { pending: data.pending });  // sent to Nexus, which has not answered yet
             }

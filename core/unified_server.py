@@ -148,7 +148,9 @@ class UnifiedServer:
         # Whoever is not signed in gets a page with a password field and nothing about Nexus
         page = "index.html" if request["admin"] else "login.html"
         with open(os.path.join(os.getcwd(), "data", "web", page), "r", encoding="utf-8") as f:
-            return web.Response(text=f.read(), content_type="text/html", charset="utf-8")
+            response = web.Response(text=f.read(), content_type="text/html", charset="utf-8")
+        response.enable_compression()  # only here: the page is the same for everybody, the answers of /api are private
+        return response
 
     async def handle_login(self, request: web.Request) -> web.Response:
         try:

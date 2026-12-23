@@ -264,6 +264,12 @@ async def admin_api_middleware(request: web.Request, handler):
             return denied
         request["admin"] = denied is None  # "/" has two pages
     response = await handler(request)
+    if request.method == "GET" and request.path != "/" and response.status == 200:
+        # An open panel asks for the same things every few seconds: what has not changed is not sent again
+        tag = hashlib.sha256(response.body).hexdigest()[:32]
+        if any(known.value == tag for known in request.if_none_match or ()):
+            response = web.Response(status=304)
+        response.etag = tag
     age = session_age(request)
     if age is not None and age > SESSION_RENEW_S and not response.cookies:
         start_session(request, response)

@@ -202,6 +202,29 @@ def test_api_refused_from_internet_without_configured_token(unified, monkeypatch
     asyncio.run(run())
 
 
+def test_what_has_not_changed_is_not_sent_again(unified):
+    server = make_server(unified, None)
+
+    async def scenario():
+        client = await _client(server)
+        try:
+            first = await client.get("/api/prompt", headers=TOKEN)
+            tag = first.headers["ETag"]
+            for sent in (tag, f"W/{tag}"):  # weak: what a proxy that compresses makes of it
+                again = await client.get("/api/prompt", headers={**TOKEN, "If-None-Match": sent})
+                assert (again.status, await again.read(), again.headers["ETag"]) == (304, b"", tag)
+                assert again.headers["Cache-Control"] == "no-store"
+            server.config["prompt"] = "Un altro"
+            changed = await client.get("/api/prompt", headers={**TOKEN, "If-None-Match": tag})
+            assert (changed.status, await changed.text()) == (200, "Un altro")
+            # Knowing the tag is not enough to be let in
+            assert (await client.get("/api/prompt", headers={"If-None-Match": changed.headers["ETag"]})).status == 401
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())
+
+
 def test_index_page_stays_public(unified):
     async def run():
         client = await _client(make_server(unified, None))
