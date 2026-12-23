@@ -200,7 +200,7 @@ async def _search_outcrawl(api_key: str, query: str, max_results: int) -> str:
 
 @register_function("web_search", WEB_SEARCH_FUNCTION_DESC, ToolType.SYSTEM_CTL)
 async def web_search(conn: "ConnectionHandler", query: str = None):
-    logger.bind(tag=TAG).info(f"web_search 被调用 | query={query}")
+    logger.bind(tag=TAG).debug(f"web_search 被调用 | query={query}")
     if not query:
         return ActionResponse(Action.REQLLM, "Ask the user what to search for.", None)
 
