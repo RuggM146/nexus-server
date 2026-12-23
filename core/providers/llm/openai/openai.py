@@ -1,5 +1,5 @@
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import partial
 
 from config.logger import setup_logging
@@ -9,7 +9,7 @@ from core.providers.llm.base import LLMProviderBase
 TAG = __name__
 logger = setup_logging()
 
-BACKUP_AFTER = 1.6  # seconds the main model has to start answering: the backup is worse with the tools
+BACKUP_AFTER = 1.6  # seconds a model has to start answering: the backup is worse with the tools
 CALLS = ThreadPoolExecutor(8, thread_name_prefix="llm")
 
 
@@ -75,27 +75,33 @@ class LLMProvider(LLMProviderBase):
             self.backup_client = partial(ask, self.backup["base_url"], self.backup["api_key"], timeout)
 
     def _create(self, request_params):
-        """The stream of the model that starts first: the backup is asked only if the main one is slow or fails."""
+        """The stream of the model that starts first. One that is slow or fails brings in the next: the backup,
+        then the main one again, because Gemini now and then leaves a single request without an answer."""
         params = request_params
         if "googleapis.com" in self.base_url:
             params = {**params, "messages": _signed_tool_calls(params["messages"])}
-        calls = [CALLS.submit(self.client, **params)]
+        main, others = partial(self.client, **params), []
         if self.backup.get("api_key"):
-            wait(calls, BACKUP_AFTER)
-            if not calls[0].done() or calls[0].exception():
-                params = {**request_params, **self.backup.get("params", {}), "model": self.backup["model_name"],
-                          "messages": _plain_tool_calls(request_params["messages"])}
-                calls.append(CALLS.submit(self.backup_client, **params))
-        for call in as_completed(calls):
-            if call.exception():
-                logger.bind(tag=TAG).warning(f"Model request failed: {call.exception()}")
-                continue
-            if call is not calls[0]:
-                logger.bind(tag=TAG).info(f"Answer from the backup model {self.backup['model_name']}")
-            for other in calls:
-                if other is not call:
-                    other.add_done_callback(lambda late: late.exception() or late.result().close())
-            return call.result()
+            others = [partial(self.backup_client, **{
+                **request_params, **self.backup.get("params", {}), "model": self.backup["model_name"],
+                "messages": _plain_tool_calls(request_params["messages"])}), main]
+        calls = [CALLS.submit(main)]
+        pending = set(calls)
+        while pending:
+            done, pending = wait(pending, BACKUP_AFTER if others else None, FIRST_COMPLETED)
+            for call in done:
+                if call.exception():
+                    logger.bind(tag=TAG).warning(f"Model request failed: {call.exception()}")
+                    continue
+                if call is not calls[0]:
+                    logger.bind(tag=TAG).info(f"Answer from request {calls.index(call) + 1} (2 = {self.backup['model_name']})")
+                for other in calls:
+                    if other is not call:
+                        other.add_done_callback(lambda late: late.exception() or late.result().close())
+                return call.result()
+            if others:
+                calls.append(CALLS.submit(others.pop(0)))
+                pending.add(calls[-1])
         raise calls[0].exception()
 
     def response(self, session_id, dialogue):

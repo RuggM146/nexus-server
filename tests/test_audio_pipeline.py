@@ -214,6 +214,34 @@ def test_backup_model_answers_when_the_main_one_does_not(stubs, monkeypatch, sec
         assert main[-1] == "closed"
 
 
+@pytest.mark.parametrize("hangs, answers", [(1, ["second"]), (2, None)])
+def test_a_model_that_hangs_is_asked_again_when_the_backup_refuses(stubs, monkeypatch, hangs, answers):
+    from core.providers.llm.openai import openai as provider
+
+    monkeypatch.setattr(provider, "BACKUP_AFTER", 0.1)
+    asked = []
+
+    def main(**params):
+        asked.append(params)
+        if len(asked) <= hangs:
+            time.sleep(0.6)
+            raise RuntimeError("timed out")
+        return ["second"]
+
+    llm = object.__new__(provider.LLMProvider)
+    llm.base_url, llm.client = "https://generativelanguage.googleapis.com/v1beta/openai/", main
+    llm.backup_client, backup = _model("backup", 0.0, fails=True)
+    llm.backup = {"api_key": "k", "model_name": "other"}
+    start = time.time()
+    if answers:
+        assert llm._create({"model": "m", "messages": []}) == answers
+        assert time.time() - start < 0.4  # not the time the first one hangs
+    else:
+        with pytest.raises(RuntimeError, match="timed out"):
+            llm._create({"model": "m", "messages": []})
+    assert len(asked) == 2 and len(backup) == 1
+
+
 def test_the_model_answers_over_one_connection(stubs, monkeypatch):
     import http.server
     import httpx
