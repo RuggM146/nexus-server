@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from core.utils.dialogue import Message
 from core.providers.tts.dto.dto import ContentType
+from core.handle.abortHandle import handleAbortMessage
 from core.handle.helloHandle import checkWakeupWords
 from plugins_func.register import Action, ActionResponse
 from core.handle.sendAudioHandle import send_stt_message
@@ -58,6 +59,7 @@ async def check_direct_exit(conn: "ConnectionHandler", text):
         if text.lower() == cmd.lower():  # ASR capitalises: "Basta." must match "basta"
             conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
             await send_stt_message(conn, text)
+            await handleAbortMessage(conn)  # its "stop": closed while it "speaks", the board reports a missing server
             await conn.close()
             return True
     return False

@@ -7,9 +7,11 @@ import sys
 import threading
 import time
 import types
+from pathlib import Path
 
 import aiohttp
 import pytest
+import yaml
 
 
 class _Logger:
@@ -487,6 +489,23 @@ def test_a_late_tool_does_not_speak_in_the_next_answer(conversation):
     conn = conversation(_Model([{"name": "play_radio", "arguments": "{}"}], ["Le tre."]), scenario, tool)
     assert _said(conn) == "L"
     assert [m.content for m in conn.dialogue.dialogue[1:]] == ["Metti la radio", "Che ore sono?", "Le tre."]
+
+
+@pytest.mark.parametrize("words", ["Basta.", "Basta così!", "Stop", "Spegniti.", "Fermati."])
+def test_a_spoken_exit_ends_the_answer_before_it_closes(conversation, words):
+    """The board takes a channel closed after "start" and before "stop" for a server that has died."""
+    async def scenario(conn):
+        settings = Path(__file__).parent.parent / "data" / ".config.yaml"
+        conn.cmd_exit = yaml.safe_load(settings.read_text(encoding="utf-8"))["exit_commands"]
+
+        async def close():
+            conn.received.append("closed")
+
+        conn.close = close
+        await _ask(conn, words)
+
+    received = conversation(_Model(), scenario).received
+    assert [m if isinstance(m, str) else m.get("state", m["type"]) for m in received] == ["stt", "start", "stop", "closed"]
 
 
 def test_cut_arguments_go_back_to_the_model_with_the_memories(conversation):
