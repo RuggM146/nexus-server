@@ -3,8 +3,6 @@
 server:
   port: 8000  # PORT in the environment wins (Render)
   http_port: 8003
-  auth:
-    enabled: false
 
 log:
   log_level: INFO  # DEBUG also writes what is said

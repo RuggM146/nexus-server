@@ -6,7 +6,6 @@ import glob
 from typing import Dict, List, Tuple
 from aiohttp import web
 
-from core.auth import AuthManager
 from core.utils.util import get_local_ip, get_vision_url
 from core import console_settings
 from core.console_settings import board_seen, device_settings_for
@@ -47,13 +46,6 @@ class OTAHandler:
         self.config = config
         self.logger = setup_logging()
         self.board = board  # tells the enrolled board from anybody else (core/board_link.py)
-        auth_config = config["server"].get("auth", {})
-        self.auth_enable = auth_config.get("enabled", False)
-        # 设备白名单
-        self.allowed_devices = set(auth_config.get("allowed_devices", []))
-        secret_key = config["server"]["auth_key"]
-        expire_seconds = auth_config.get("expire_seconds")
-        self.auth = AuthManager(secret_key=secret_key, expire_seconds=expire_seconds)
 
         # firmware storage
         self.bin_dir = os.path.join(os.getcwd(), "data", "bin")
@@ -209,12 +201,9 @@ class OTAHandler:
                 },
             }
 
-            token = ""
-            if self.auth_enable and device_id not in self.allowed_devices:
-                token = self.auth.generate_token(client_id, device_id)
             return_json["websocket"] = {
                 "url": self._get_websocket_url(local_ip, websocket_port),
-                "token": token,
+                "token": "",  # the board proves who it is with its key (core/board_link.py)
             }
 
             # Nexus: wake word and Wi-Fi chosen in the web console (core/console_settings.py), only for

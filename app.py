@@ -1,7 +1,6 @@
 import gc
 import os
 import sys
-import uuid
 import signal
 import asyncio
 from config.config_loader import load_config
@@ -43,16 +42,6 @@ async def main():
             logger.bind(tag=TAG).warning(f"Console settings not updated from GitHub, using the deployed ones: {e}")
             await asyncio.sleep(2)
     config = load_config()  # only now: with the settings saved after the last deploy
-
-    # auth_key优先级：配置文件server.auth_key > 自动生成
-    # auth_key用于jwt认证，比如视觉分析接口的jwt认证、ota接口的token生成与websocket认证
-    # 获取配置文件中的auth_key
-    auth_key = config["server"].get("auth_key", "")
-    
-    if not auth_key or "你" in auth_key:
-        auth_key = str(uuid.uuid4().hex)
-
-    config["server"]["auth_key"] = auth_key
 
     # Dynamic PORT environment variable support (Render, Railway, etc.)
     env_port = os.environ.get("PORT")
