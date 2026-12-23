@@ -19,6 +19,7 @@ from datetime import date, timedelta
 from aiohttp import web
 
 from core import characters, console_settings
+from core.chat_history import forget_chats
 
 KEY_RE = re.compile(r"[0-9a-f]{64}")
 PAIRING_S = 10 * 60  # how long "Abbina di nuovo" lets a new board in
@@ -129,7 +130,10 @@ class Board:
             if command and not command["done"].done():
                 command["done"].set_result((result.get("ok") is True, str(result.get("msg") or "")))
             if command and command["cmd"] == "gift.prepare" and result.get("ok") is True:
-                self._forget()  # and it answers at once: the board erases only then
+                # What this server keeps of the old owner goes too, and it answers at once: the board erases only then
+                self._forget()
+                forget_chats()
+                console_settings.pending_wifi.clear()
 
         if self._waiter:
             self._waiter.set()  # the newest poll wins: the older one is a dead connection
@@ -186,12 +190,16 @@ class Board:
                          "error": "Nexus ha già troppi comandi in attesa. Riprova tra poco."}
         done = asyncio.get_running_loop().create_future()
         command_id = next(self._ids)
-        self._commands[command_id] = {"id": command_id, "cmd": cmd, "args": args, "done": done,
-                                      "made": time.monotonic(), "sent": float("-inf")}
+        command = self._commands[command_id] = {"id": command_id, "cmd": cmd, "args": args, "done": done,
+                                                "made": time.monotonic(), "sent": float("-inf")}
         self.wake()
         try:
             ok, message = await asyncio.wait_for(asyncio.shield(done), CONFIRM_S)
         except asyncio.TimeoutError:
+            if cmd == "gift.prepare":  # it erases everything: never minutes later, when nobody expects it any more
+                command["sent"] = float("inf")
+                return 504, {"success": False, "connected": self.connected(),
+                             "error": "Nexus non ha risposto. Se non spegne le luci da solo, i tuoi dati ci sono ancora: riprova."}
             return 504, {"success": False, "connected": self.connected(), "pending": True,
                          "error": "Nexus non ha ancora risposto: il comando lo aspetta per 10 minuti."}
         if ok:
@@ -465,6 +473,7 @@ COMMAND_ROUTES = {
     "/api/night": lambda board, data: ("night.set", _night({**_doc_of(board)["night"], **data})),
     "/api/music": music,
     "/api/sleep": sleep,
+    "/api/gift": gift,
     "/api/board/settings": lambda board, data: ("settings.set", _settings(data)),
     "/api/board/volume": lambda board, data: ("volume.set", {"volume": _number(data, "volume", "Volume", 0, 100)}),
     "/api/restore": restore,

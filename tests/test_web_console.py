@@ -801,7 +801,7 @@ def test_an_older_board_hears_nothing_it_does_not_know(board_server, monkeypatch
 
 
 def test_a_gift_leaves_nothing_of_the_giver(board_server, monkeypatch):
-    from core import chat_history, console_settings
+    from core import board_link, chat_history, console_settings
     from core.utils.dialogue import Dialogue, Message
 
     for name in ("_history", "_archive"):
@@ -822,11 +822,17 @@ def test_a_gift_leaves_nothing_of_the_giver(board_server, monkeypatch):
             res = await client.post("/api/gift", json=body, headers=TOKEN)
             assert res.status == 409 and len(chats()) == 4 and console_settings.pending_wifi  # not connected: nothing happens
             await board.sync({"fw": "3.1.0", "rev": 7, "doc": DOC})
+            with monkeypatch.context() as quick:  # no answer: it must not happen later, when nobody looks any more
+                quick.setattr(board_link, "CONFIRM_S", 0.1)
+                quick.setattr(board_link, "RESEND_S", 0)
+                res = await client.post("/api/gift", json=body, headers=TOKEN)
+                assert res.status == 504 and "pending" not in await res.json()
+                assert (await board.sync({"fw": "3.1.0", "rev": 7}))["commands"] == []
             panel = asyncio.create_task(client.post("/api/gift", json=body, headers=TOKEN))
             while not (commands := (await board.sync({"fw": "3.1.0", "rev": 7}))["commands"]):
                 pass
             assert (commands[0]["cmd"], commands[0]["args"]) == ("gift.prepare", {"wifi": True})
-            assert chats() == [] and not console_settings.pending_wifi
+            assert len(chats()) == 4 and console_settings.pending_wifi  # nothing goes until the board says yes
             late = asyncio.create_task(board.run("volume.set", {"volume": 5}))
             await asyncio.sleep(0)
             monkeypatch.setattr(board_server.board, "_doc_asked", 10**9)
@@ -834,6 +840,7 @@ def test_a_gift_leaves_nothing_of_the_giver(board_server, monkeypatch):
             answer = await asyncio.wait_for(board.sync({"fw": "3.1.0", "rev": 7, "results": [done]}), 0.15)  # not after 25 s
             assert answer["commands"] == [] and (await panel).status == 200
             assert board.doc is None and not board.connected() and not board._commands  # nothing waits for the first start
+            assert chats() == [] and not console_settings.pending_wifi
             late.cancel()
             chat_history.save_dialogue("aa", "p", live)  # a conversation that ends late does not come back
             assert chats() == []
