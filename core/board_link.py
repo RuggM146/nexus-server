@@ -235,7 +235,7 @@ def _text(data, key, name, max_bytes, min_bytes=0):
     value = data.get(key, "")
     value = " ".join(value.split()) if isinstance(value, str) else None
     if value is None or not min_bytes <= len(value.encode()) <= max_bytes:
-        raise ValueError(f"{name}: " + ("è vuoto." if value == "" else f"troppo lungo (massimo {max_bytes} caratteri)."))
+        raise ValueError(f"{name}: " + ("è vuoto." if value == "" else f"troppo lungo: al massimo {max_bytes} caratteri, e quelli accentati contano doppio."))
     return value
 
 

@@ -6,8 +6,10 @@ replaced with stubs, so these tests need only aiohttp, PyYAML and pytest.
 
 import asyncio
 import importlib
+import re
 import sys
 import types
+from pathlib import Path
 
 import pytest
 from aiohttp import DummyCookieJar
@@ -210,6 +212,26 @@ def test_index_page_stays_public(unified):
             await client.close()
 
     asyncio.run(run())
+
+
+def test_the_panel_asks_only_for_what_exists(unified):
+    """Nothing runs the page's script here: at least its names must match those of its HTML and of the server."""
+    page = (Path(__file__).parent.parent / "data" / "web" / "index.html").read_text(encoding="utf-8")
+    html, script = page.split('<script type="module">')
+    ids = re.findall(r'\bid="([\w-]+)"', html)
+    assert len(ids) == len(set(ids))
+    assert set(re.findall(r"\$\('([\w-]+)'\)", script)) <= set(ids)
+    assert set(re.findall(r'(?:href="#|for=")([\w-]+)"', html)) <= set(ids)
+
+    server = make_server(unified, None)
+    routes = {resource.canonical for resource in server.create_app().router.resources()}
+    asked = set(re.findall(r"'(/api/[\w/]+)'", script))
+    assert asked and asked <= routes
+
+    loaders = set(re.findall(r"^            async (\w+)\(", script, re.M))
+    assert set(re.findall(r'data-load="(\w+)"', html)) <= loaders
+    forms = set(re.findall(r'<form class="block" id="([\w-]+)"', html))
+    assert forms == set(re.findall(r"^            '(f-[\w-]+)':", script, re.M))
 
 
 def test_get_config_masks_secrets(unified):
