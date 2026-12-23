@@ -305,3 +305,104 @@ def test_every_tool_answers_when_the_web_does_not(plugins, monkeypatch, tool, ar
     assert (answer.response or answer.result).endswith(".")
     assert ("TimeoutError" if silent else "ConnectError") in conn.logger[-1]
     assert _played(conn) == []
+
+
+def test_a_radio_found_late_belongs_to_the_old_request(plugins, monkeypatch):
+    radio, _ = plugins
+    conn = _conn()
+
+    async def find_station(name):
+        conn.sentence_id = "s2"  # the user interrupted and asked something else
+        return "Radio Deejay", "http://radio/deejay"
+
+    monkeypatch.setattr(radio, "find_station", find_station)
+    asyncio.run(radio.play_radio(conn, "deejay"))
+    messages = conn.tts.tts_text_queue
+    assert {messages.get().sentence_id for _ in range(messages.qsize())} == {"s1"}  # the voice drops them
+
+
+def test_every_game_gives_its_rules_and_draws_the_secret(plugins):
+    from plugins_func.functions import gioca
+
+    for name in [*gioca.GAMES, "a_caso", "scacchi"]:
+        answer = gioca.gioca(name)
+        assert answer.action.name == "REQLLM" and answer.result.startswith("Gioco: ") and answer.response is None
+    assert len({gioca.gioca("indovina_il_numero").result for _ in range(40)}) > 5
+    assert set(gioca.GIOCA_DESC["function"]["parameters"]["properties"]["tipo"]["enum"]) == {*gioca.GAMES, "a_caso"}
+
+
+def test_change_of_character_in_the_conversation(plugins, monkeypatch):
+    from core import characters, chat_history
+    from core.utils.dialogue import Dialogue, Message
+    from plugins_func.functions.cambia_personaggio import cambia_personaggio
+
+    monkeypatch.setattr(chat_history, "_chats", {})
+    monkeypatch.setattr(chat_history, "_archive", chat_history.deque(maxlen=5))
+    base, socrate = characters.find("base"), characters.find("socrate")
+    shared = {"prompt": base["prompt"], "selected_module": {"TTS": "Edge"}, "TTS": {"Edge": {"voice": base["voice"]}},
+              "character_voices": {"socrate": {"voice": "it-IT-ElsaNeural", "pitch": 2, "rate": 0}}}
+    sent, voices, saved = [], [], []
+
+    async def send(message):
+        sent.append(message)
+
+    async def save_now():
+        saved.append(shared["prompt"])
+
+    conn = _conn()
+    conn.config, conn.device_id, conn.dialogue = {"prompt": base["prompt"]}, "dev", Dialogue()
+    conn.websocket = types.SimpleNamespace(send=send)
+    conn.server = types.SimpleNamespace(config=shared, save_now=save_now, become=lambda text: characters.become(shared, text))
+    conn.tts.set_voice = lambda **voice: voices.append(voice)
+    conn._init_prompt_enhancement = lambda: conn.dialogue.update_system_message(conn.config["prompt"])
+    chat_history.restore_dialogue("dev", base["prompt"], conn.dialogue)
+    conn.dialogue.dialogue += [Message(role=r, content=c) for r, c in (
+        ("system", base["prompt"]), ("user", "Ciao"), ("assistant", "Ciao!"), ("user", "Fammi parlare con Socrate"))]
+
+    async def change(name):
+        answer = await cambia_personaggio(conn, name)
+        await asyncio.wait([conn.saving]) if hasattr(conn, "saving") else None
+        return answer
+
+    assert asyncio.run(change("dante")).action.name == "REQLLM" and not sent
+    answer = asyncio.run(change("socrate"))
+    assert answer.response == socrate["hello"]
+    assert [(m.role, m.content) for m in conn.dialogue.dialogue] == [
+        ("system", socrate["prompt"]), ("user", "Fammi parlare con Socrate")]
+    assert voices == [{"voice": "it-IT-ElsaNeural", "pitch": 2, "rate": 0}]  # the one the user chose for him
+    assert '"color": [255, 140, 0]' in sent[0] and saved == [shared["prompt"]] == [socrate["prompt"]]
+    assert [c["persona"] for c in chat_history.list_chats()] == [socrate["prompt"][:80], base["prompt"]]
+    # The next connection goes on with the same chat
+    after = Dialogue()
+    assert chat_history.restore_dialogue("dev", socrate["prompt"], after) == 1
+
+
+def test_yes_to_the_question_after_the_alarm(plugins, monkeypatch):
+    from core import chat_history
+    from core.handle.nexusEvents import ALARM_QUESTION, handle_event
+    from core.utils.dialogue import Dialogue
+    from plugins_func.functions import get_weather
+
+    monkeypatch.setattr(chat_history, "_history", chat_history.deque(maxlen=50))
+    asked = []
+
+    async def weather_report(city):
+        asked.append(city)
+
+    monkeypatch.setattr(get_weather, "weather_report", weather_report)
+    conn = _conn()
+    conn.dialogue, conn.config = Dialogue(), {"plugins": {"get_weather": {"default_location": "Milano"}}}
+
+    async def run():
+        await handle_event(conn, {"type": "nexus", "event": "altro"})
+        assert not conn.dialogue.dialogue
+        await handle_event(conn, {"type": "nexus", "event": "alarm_asked", "morning": True})
+        await conn.weather_task
+
+    asyncio.run(run())
+    note, question = conn.dialogue.dialogue
+    assert (note.role, question.role, question.content) == ("user", "assistant", ALARM_QUESTION)
+    assert "get_weather" in note.content and "get_news" in note.content and asked == ["Milano"]
+    # The panel shows the question, not the note for the model
+    assert [m["content"] for m in chat_history.get_chat_history()] == [ALARM_QUESTION]
+    assert [m["content"] for m in chat_history._transcript(conn.dialogue)] == [ALARM_QUESTION]
