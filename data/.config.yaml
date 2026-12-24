@@ -3,6 +3,8 @@ server:
   websocket: wss://nexus-assistente-16fn.onrender.com/xiaozhi/v1/
   # Indirizzo pubblico: la scheda scarica da qui gli aggiornamenti in data/bin (esp32-s3-audio-board_<versione>.bin)
   vision_explain: https://nexus-assistente-16fn.onrender.com/mcp/vision/explain
+  # La casa di Nexus: un servizio che si trova a un altro indirizzo manda qui la scheda
+  home: https://nexus-assistente-16fn.onrender.com
 
 # Frasi che chiudono subito la conversazione: confrontate senza spazi, punteggiatura e maiuscole
 exit_commands:

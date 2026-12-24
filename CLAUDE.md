@@ -1,7 +1,7 @@
 # Nexus Voice Assistant — nexus-server
 
 Server per l'assistente vocale Nexus (Waveshare ESP32-S3-AUDIO-Board), derivato da xinnan-tech/xiaozhi-esp32-server.
-Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (ESP-IDF 6.1; clone locale `C:\Users\nuovoaccount\nexus\xiaozhi-esp32`, remote `upstream` = 78/xiaozhi-esp32). A ogni modifica del firmware: commit e push su `origin main`. Queste note descrivono la 3.1.2; quella pubblicata è il file in `data/bin`.
+Firmware: fork https://github.com/RuggM146/nexus-firmware di 78/xiaozhi-esp32 (ESP-IDF 6.1; clone locale `C:\Users\nuovoaccount\nexus\xiaozhi-esp32`, remote `upstream` = 78/xiaozhi-esp32). A ogni modifica del firmware: commit e push su `origin main`. Queste note descrivono la 3.1.3; quella pubblicata è il file in `data/bin`.
 
 ## Server
 - `app.py` avvia `core/unified_server.py` (aiohttp, una sola porta `$PORT`): OTA `/xiaozhi/ota/`, WebSocket `/xiaozhi/v1/`, `POST /xiaozhi/board/sync`, pannello `/` (`data/web/index.html`; senza accesso `login.html`), API `/api/*` (elenco in `create_app`).
