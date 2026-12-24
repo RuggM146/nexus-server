@@ -28,20 +28,6 @@ nexus_device:
   wake_threshold: 2
 wakeup_words:
 - nexus
-tools_chosen: true
-Intent:
-  function_call:
-    functions:
-    - get_weather
-    - play_radio
-    - play_podcast
-    - get_news
-    - get_football
-    - convert_currency
-    - web_search
-    - gioca
-    - cambia_personaggio
-    - nuova_conversazione
 plugins:
   get_weather:
     default_location: Roma
