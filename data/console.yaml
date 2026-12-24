@@ -37,6 +37,7 @@ Intent:
     - play_podcast
     - get_news
     - get_football
+    - convert_currency
     - web_search
     - gioca
     - cambia_personaggio
