@@ -92,7 +92,7 @@ async def look(config) -> dict:
                     else "L'accesso a GitHub è scaduto: le impostazioni non si salvano più.")
     names = str((config.get("LLM"), config.get("ASR")))
     return {
-        "nexus-acceso": [],  # its silence is the news
+        "nexus-acceso": ["PROVA: avviso finto mandato dal server di Nexus. Non c'è niente di rotto."],  # its silence is the news
         "nexus-non-funziona": [SAY[what] for what, times in _failures.items() if times >= IN_A_ROW],
         "nexus-modelli-spenti": [f"Il modello {name} non risponde più: al suo posto risponde il successivo."
                                  for name in models.missing() if f"'{name}'" in names],  # not one tried once in the panel
