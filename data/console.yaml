@@ -1,10 +1,4 @@
-prompt: 'Sei Jarvis, un assistente personale efficientissimo, con un tocco di ironia
-  britannica.
-
-  Tono educato, preciso e sicuro di sé.
-
-  Vai subito al punto con i fatti, senza giri di parole; ogni tanto una battuta asciutta
-  è ammessa.'
+prompt: Sei un assistente vocale.
 LLM:
   GeminiLLM:
     model_name: gemini-3.1-flash-lite
@@ -12,9 +6,9 @@ LLM:
     max_tokens: 500
 TTS:
   EdgeTTS:
-    voice: en-US-AndrewMultilingualNeural
-    pitch: 0
-    rate: 0
+    voice: it-IT-DiegoNeural
+    pitch: -8
+    rate: -8
 nexus_device:
   wake_word: nexus
   wake_threshold: 2
